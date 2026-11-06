@@ -73,6 +73,16 @@ public final class TokenBag extends AbstractMap<String, Integer> {
         if (recording) log(id, count);
     }
 
+    /**
+     * The recording log covers {@link #add(int, int)} only, so a mutation through the Map view, {@link #clear()}
+     * or {@link #addAll(TokenBag)} inside a scope could not be undone by {@link #rollback()}. Refuse it rather
+     * than leave the bag silently inconsistent.
+     */
+    private void assertNotRecording(String operation) {
+        if (recording)
+            throw new IllegalStateException(operation + " is not allowed inside a recording scope: only add(int, int) is logged, so rollback() could not undo it");
+    }
+
     private void log(int id, int count) {
         if (recorded == recordedIds.length) {
             recordedIds = Arrays.copyOf(recordedIds, recorded * 2);
@@ -87,9 +97,9 @@ public final class TokenBag extends AbstractMap<String, Integer> {
      * Starts logging adds, so {@link #rollback()} can undo them; used to value a state without copying the bag.
      * Nested calls are supported: each {@link #rollback()} undoes the adds made since its own call.
      * <p>
-     * Only {@link #add(int, int)} is logged. A write through the Map view ({@code put}, {@code remove},
-     * {@code clear}) inside a recording scope is not undone, and {@link #clear()} does not reset the mark stack,
-     * so do not mutate the bag through the Map view while a scope is open.
+     * Only {@link #add(int, int)} is logged. A write through the Map view ({@code put}, {@code remove}, the
+     * entry-set iterator's {@code remove}), {@link #clear()} or {@link #addAll(TokenBag)} would not be undone, so
+     * those methods throw {@link IllegalStateException} while a scope is open.
      */
     public void startRecording() {
         if (recordedIds == null) {
@@ -117,6 +127,7 @@ public final class TokenBag extends AbstractMap<String, Integer> {
     }
 
     public void addAll(TokenBag other) {
+        assertNotRecording("addAll");
         if (other == this || other.nNonZero == 0) return;
         if (other.counts.length > counts.length) grow(other.counts.length);
         for (int i = 0; i < other.nNonZero; i++) {
@@ -169,6 +180,7 @@ public final class TokenBag extends AbstractMap<String, Integer> {
 
     @Override
     public void clear() {
+        assertNotRecording("clear");
         for (int i = 0; i < nNonZero; i++) counts[nonZeroIds[i]] = 0;
         nNonZero = 0;
         total = 0;
@@ -195,6 +207,7 @@ public final class TokenBag extends AbstractMap<String, Integer> {
 
     @Override
     public Integer put(String key, Integer value) {
+        assertNotRecording("put");
         int id = dict.idOfRaw(key);
         if (id < 0) return null;
         if (id >= counts.length) grow(id + 1);
@@ -238,6 +251,7 @@ public final class TokenBag extends AbstractMap<String, Integer> {
     }
 
     private void removeId(int id, int count) {
+        assertNotRecording("remove");
         counts[id] = 0;
         total -= count;
         for (int i = 0; i < nNonZero; i++) {
