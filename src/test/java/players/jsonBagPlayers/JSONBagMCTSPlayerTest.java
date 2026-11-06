@@ -73,6 +73,13 @@ public class JSONBagMCTSPlayerTest {
             evaluations++;
             return super.evaluateAll(gs);
         }
+
+        /** A path-tracking heuristic is valued through evaluateTraced, so that is an evaluation too. */
+        @Override
+        public double[] evaluateTraced(AbstractGameState leaf) {
+            evaluations++;
+            return super.evaluateTraced(leaf);
+        }
     }
 
     /** The number of distinct tokens in one game's opening state: the floor a trajectory bag starts from. */

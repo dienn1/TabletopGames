@@ -28,6 +28,7 @@ public class JSONBagHeuristic implements IStateHeuristic {
     private final PrototypeSet compiled;
     private final TokenBag current;
     private double[] distanceBuffer;
+    private boolean pathFaithful = true;
 
     public JSONBagHeuristic(List<? extends Map<String, ? extends Number>> prototypes_) {
         this(prototypes_, new ArrayList<>());
@@ -54,9 +55,12 @@ public class JSONBagHeuristic implements IStateHeuristic {
      *                "fullPrototypes": true,
      *                "filterFile": ".../features-top100.json" }
      * </pre>
-     * prototypeDir is required; nPrototypes defaults to 2, fullPrototypes to true, and an absent or empty
-     * filterFile keeps every token. The prototypes are filtered before they are compiled: {@link PrototypeSet}
+     * prototypeDir is required; nPrototypes defaults to 2, fullPrototypes to true, pathFaithful to true, and an absent
+     * or empty filterFile keeps every token. The prototypes are filtered before they are compiled: {@link PrototypeSet}
      * interns every key it is given, so an unfiltered prototype would carry tokens the bag can never produce.
+     * <p>
+     * {@code "pathFaithful": false} restores the old behaviour of valuing a leaf from the leaf alone (ignoring the
+     * states the search simulated to reach it), at the cost of not tracking the path through the tree at all.
      *
      * @param json the descriptor.
      */
@@ -66,9 +70,10 @@ public class JSONBagHeuristic implements IStateHeuristic {
 
     private JSONBagHeuristic(Loaded loaded) {
         this(loaded.prototypes(), loaded.filter());
+        this.pathFaithful = loaded.pathFaithful();
     }
 
-    private record Loaded(List<Map<String, Integer>> prototypes, List<String> filter) {
+    private record Loaded(List<Map<String, Integer>> prototypes, List<String> filter, boolean pathFaithful) {
     }
 
     private static Loaded load(JSONObject json) {
@@ -80,6 +85,7 @@ public class JSONBagHeuristic implements IStateHeuristic {
             throw new IllegalArgumentException("JSON-Bag nPrototypes must be at least 1, got " + nPrototypes);
         boolean full = booleanValue(json, "fullPrototypes", true);
         String filterFile = stringValue(json, "filterFile", "");
+        boolean pathFaithful = booleanValue(json, "pathFaithful", true);
         List<String> filter = filterFile.isBlank() ? List.of() : Tokenizer.loadStringList(filterFile);
         if (!filterFile.isBlank() && filter.isEmpty())
             throw new IllegalArgumentException("JSON-Bag filter file " + filterFile + " is missing or empty");
@@ -94,7 +100,7 @@ public class JSONBagHeuristic implements IStateHeuristic {
             for (Map<String, Integer> prototype : prototypes)
                 Tokenizer.filter(prototype, keep, true);
         }
-        return new Loaded(prototypes, filter);
+        return new Loaded(prototypes, filter, pathFaithful);
     }
 
     private static String stringValue(JSONObject json, String key, String defaultValue) {
@@ -144,6 +150,34 @@ public class JSONBagHeuristic implements IStateHeuristic {
         updateJSONBag(gs);
     }
 
+    /**
+     * True: this heuristic values a leaf from the states the search simulated to reach it, which only means
+     * anything if the tree hands those states over. {@code "pathFaithful": false} in the descriptor turns both
+     * the scope and the traced valuation off, so the bag is valued from the leaf alone, as it was before.
+     */
+    @Override
+    public boolean tracksPath() {
+        return pathFaithful;
+    }
+
+    /** Opens the iteration scope: every state observed before {@link #endIteration()} is rolled back together. */
+    @Override
+    public void beginIteration() {
+        current.startRecording();
+    }
+
+    /** Closes the iteration scope, dropping the simulated states and keeping the observed trajectory. */
+    @Override
+    public void endIteration() {
+        current.rollback();
+    }
+
+    /** The search hands us each simulated state as it is produced, while its content is that step's. */
+    @Override
+    public void observeSimulated(AbstractGameState gs) {
+        Tokenizer.tokenizeInto(gs, current);
+    }
+
     @Override
     public double evaluateState(AbstractGameState gs, int playerId) {
         if (gs.getNPlayers() != compiled.count) {
@@ -174,6 +208,13 @@ public class JSONBagHeuristic implements IStateHeuristic {
         return subtractNormalized(distanceBuffer);
     }
 
+    /** The value of the bag exactly as it stands, with no further merge. */
+    private double[] valueCurrentBag() {
+        if (distanceBuffer.length != compiled.count) distanceBuffer = new double[compiled.count];
+        compiled.distances(current, distanceBuffer);
+        return subtractNormalized(distanceBuffer);
+    }
+
     /**
      * The value of {@code gs} for every player, from one tokenisation and one distance pass. Identical to
      * calling {@link #evaluateState(AbstractGameState, int)} for each player, including the terminal
@@ -200,6 +241,38 @@ public class JSONBagHeuristic implements IStateHeuristic {
             return values;
 
         double[] normalised = valuesFromBag(gs);
+        for (int i = 0; i < values.length; i++) {
+            if (results[i] != CoreConstants.GameResult.LOSE_GAME && results[i] != CoreConstants.GameResult.WIN_GAME)
+                values[i] = normalised[i];
+        }
+        return values;
+    }
+
+    /**
+     * The value of the trajectory plus every state observed since beginIteration(), which already
+     * includes the leaf. Terminal results short-circuit exactly as in evaluateAll.
+     */
+    @Override
+    public double[] evaluateTraced(AbstractGameState leaf) {
+        if (leaf.getNPlayers() != compiled.count) {
+            throw new RuntimeException("PLAYER COUNT AND PROTOTYPE COUNT MISMATCHED: "
+                    + leaf.getNPlayers() + " vs. " + compiled.count);
+        }
+        double[] values = new double[compiled.count];
+        CoreConstants.GameResult[] results = leaf.getPlayerResults();
+        boolean needsDistances = false;
+        for (int i = 0; i < values.length; i++) {
+            if (results[i] == CoreConstants.GameResult.LOSE_GAME) {
+                values[i] = 0;
+            } else if (results[i] == CoreConstants.GameResult.WIN_GAME) {
+                values[i] = 1.0;
+            } else {
+                needsDistances = true;
+            }
+        }
+        if (!needsDistances)
+            return values;
+        double[] normalised = valueCurrentBag();
         for (int i = 0; i < values.length; i++) {
             if (results[i] != CoreConstants.GameResult.LOSE_GAME && results[i] != CoreConstants.GameResult.WIN_GAME)
                 values[i] = normalised[i];
@@ -267,6 +340,7 @@ public class JSONBagHeuristic implements IStateHeuristic {
     @Override
     public JSONBagHeuristic copyHeuristic() {
         JSONBagHeuristic copy = new JSONBagHeuristic(prototypes, new ArrayList<>(filterSet));
+        copy.pathFaithful = pathFaithful;
         copy.current.copyTokensFrom(current);
         return copy;
     }
