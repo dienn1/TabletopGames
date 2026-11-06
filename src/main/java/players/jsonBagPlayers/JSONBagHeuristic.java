@@ -18,7 +18,7 @@ import java.util.*;
  *     <li>traced ({@code pathFaithful = true}, driven by {@code MCTSPlayer}): {@link #beginIteration} opens a
  *     recording scope, {@link #observeSimulated} adds every state the search produces, and {@link #evaluateTraced}
  *     scores the bag as it stands, with {@link #endIteration} rolling the whole scope back. The leaf is already in
- *     the bag, so nothing is merged there.</li>
+ *     the bag (unless it is the root itself), so nothing is merged there.</li>
  * </ul>
  * The bags are dense integer arrays indexed by interned token ids ({@link TokenBag}), the prototypes are compiled to
  * one interleaved probability array ({@link PrototypeSet}), and neither mode copies the bag; the only allocation
