@@ -178,6 +178,10 @@ exception among the tree policies: it needs a non-null `MCGSStateKey` whatever h
 `prototypeDir` is required; `nPrototypes` defaults to 2, `fullPrototypes` to true, and an absent or empty
 `filterFile` keeps every token.
 
+**Path-faithful leaves.** By default the value of a leaf is computed over the trajectory so far plus every state the search simulated from the root to that leaf, not just the leaf state, so the value describes the line the search took rather than the position alone. The search pushes each simulated state to the heuristic as it is produced, which is why this works for every tree policy, opponent tree policy, backup policy and determinisation mode without any JSON-Bag code in the search. Set `"pathFaithful": false` in the heuristic descriptor for the old leaf-only value; the search is identical either way.
+
+`Closed_Loop` is the one exception: its descent never advances a state through the search, so nothing is pushed and the heuristic falls back to the leaf-only value. Use `Information_Set` (or `Open_Loop`) for path-faithful play.
+
 or the same thing in code:
 
 ```java
