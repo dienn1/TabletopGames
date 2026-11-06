@@ -1164,19 +1164,51 @@ public class SingleTreeNode {
                 advanceState(rolloutState, next, true);
             }
         }
-        // Evaluate final state and return normalised score. evaluateAll lets a heuristic that can value every
-        // player from one pass (JSON-Bag tokenises the leaf once) avoid repeating that work per player; the
-        // interface default is the loop this replaced.
-        double[] retValue = params.heuristic.evaluateAll(rolloutState);
-        if (retValue == null || retValue.length != rolloutState.getNPlayers())
-            throw new AssertionError("Heuristic returned " + (retValue == null ? "null" : retValue.length + " values")
-                    + " for " + rolloutState.getNPlayers() + " players: " + params.heuristic);
+        return evaluateLeaf(rolloutState);
+    }
 
-        for (double value : retValue) {
-            if (Double.isNaN(value) || Double.isInfinite(value))
-                throw new AssertionError("Illegal heuristic value - should be a number - " + params.heuristic.toString());
+    /**
+     * The states the search simulated to reach {@code leaf}, in order, for a path-aware heuristic.
+     * <p>
+     * Open loop and information set store the state a node <i>leads to</i> in {@code openLoopState},
+     * so the trajectory's states are s1..s_leaf, with the leaf already the last of them. Closed loop
+     * pins the state <i>at</i> the node in {@code state}, so the root entry is dropped and the leaf is
+     * appended. An empty list means the leaf is the root, whose state the player has already observed.
+     */
+    protected List<AbstractGameState> traceStates(AbstractGameState leaf) {
+        List<SingleTreeNode> visited = root.currentNodeTrajectory;
+        if (visited == null || visited.isEmpty())
+            return List.of();
+        List<AbstractGameState> path = new ArrayList<>(visited.size() + 1);
+        if (params.information == Closed_Loop) {
+            for (int i = 1; i < visited.size(); i++)
+                path.add(visited.get(i).state);
+            path.add(leaf);
+        } else {
+            for (SingleTreeNode node : visited)
+                path.add(node.openLoopState);
+            // a rollout advances past the last tree node, so its final state is not in the trajectory
+            if (path.get(path.size() - 1) != leaf)
+                path.add(leaf);
         }
-        return retValue;
+        return path;
+    }
+
+    /**
+     * The single place a leaf is valued: builds the path when the heuristic wants one, and enforces the
+     * contract on the returned array.
+     */
+    protected double[] evaluateLeaf(AbstractGameState leaf) {
+        List<AbstractGameState> path = params.heuristic.tracksPath() ? traceStates(leaf) : List.of();
+        double[] values = params.heuristic.evaluatePath(leaf, path);
+        if (values == null || values.length != leaf.getNPlayers())
+            throw new AssertionError("Heuristic returned " + (values == null ? "null" : values.length + " values")
+                    + " for " + leaf.getNPlayers() + " players: " + params.heuristic);
+        for (double value : values) {
+            if (Double.isNaN(value) || Double.isInfinite(value))
+                throw new AssertionError("Illegal heuristic value - should be a number - " + params.heuristic);
+        }
+        return values;
     }
 
     /**
