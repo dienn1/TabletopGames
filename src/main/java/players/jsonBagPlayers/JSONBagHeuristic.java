@@ -11,10 +11,18 @@ import java.util.*;
  * Value function built on JSON-Bag prototypes: a state is scored by the Jensen-Shannon distance between the token
  * bag of the trajectory so far plus the state itself, and one prototype bag per player.
  * <p>
+ * Two evaluation modes share the same hot path:
+ * <ul>
+ *     <li>leaf-only ({@code pathFaithful = false}, and every non-MCTS caller): {@link #evaluateState} and
+ *     {@link #evaluateAll} merge the state into the trajectory bag, score, and roll the merge back;</li>
+ *     <li>traced ({@code pathFaithful = true}, driven by {@code MCTSPlayer}): {@link #beginIteration} opens a
+ *     recording scope, {@link #observeSimulated} adds every state the search produces, and {@link #evaluateTraced}
+ *     scores the bag as it stands, with {@link #endIteration} rolling the whole scope back. The leaf is already in
+ *     the bag, so nothing is merged there.</li>
+ * </ul>
  * The bags are dense integer arrays indexed by interned token ids ({@link TokenBag}), the prototypes are compiled to
- * one interleaved probability array ({@link PrototypeSet}), and the state being valued is merged into the trajectory
- * bag and then rolled back, so scoring a state copies nothing; the only allocation left in the path is one
- * scratch array of distances per prototype.
+ * one interleaved probability array ({@link PrototypeSet}), and neither mode copies the bag; the only allocation
+ * left in the path is one scratch array of distances per prototype.
  */
 public class JSONBagHeuristic implements IStateHeuristic {
 

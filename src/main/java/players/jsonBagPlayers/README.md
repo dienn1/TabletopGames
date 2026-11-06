@@ -178,9 +178,11 @@ exception among the tree policies: it needs a non-null `MCGSStateKey` whatever h
 `prototypeDir` is required; `nPrototypes` defaults to 2, `fullPrototypes` to true, and an absent or empty
 `filterFile` keeps every token.
 
-**Path-faithful leaves.** By default the value of a leaf is computed over the trajectory so far plus every state the search simulated from the root to that leaf, not just the leaf state, so the value describes the line the search took rather than the position alone. The search pushes each simulated state to the heuristic as it is produced, which is why this works for every tree policy, opponent tree policy, backup policy and determinisation mode without any JSON-Bag code in the search. Set `"pathFaithful": false` in the heuristic descriptor for the old leaf-only value; the search is identical either way.
+**Path-faithful leaves.** By default a leaf is valued over the observed trajectory plus every state the search simulated below the decision point, each counted once: the value describes the line the search took, not just the position it ended at. The search hands each simulated state to the heuristic as it is produced, which is why this works for every tree policy, opponent tree policy, backup policy and determinisation mode with no JSON-Bag code in the search. Set `"pathFaithful": false` for the old leaf-only value; the search code is the same, but the leaf value is not, so the tree it explores differs too.
 
-`Closed_Loop` is the one exception: the search pushes no simulated states in that mode, so the heuristic falls back to the leaf-only value. Use `Information_Set` (or `Open_Loop`) for path-faithful play.
+The trace starts one ply below the search root. The root the search descends from is `state.copy(redeterminationPlayer)` (`SingleTreeNode:435`), a re-draw of hidden information, and it is not tokenised: the bag's root is the observation the player was given. On a perfect-information game the two are identical; on a game whose container serialises hidden state they are not — measured on a mid-game position, 0 of 201 tokens differed in Connect4, 48 of 705 in Dominion and 312 of 1205 in Wonders7. Treat the contract as "observed trajectory plus the states after each simulated action", not "the redetermined root plus the path". A leaf that is the root itself (no action taken in that iteration) is valued from the observed trajectory alone.
+
+`Closed_Loop` is the one exception: the search pushes no simulated states in that mode, so the heuristic falls back to the leaf-only value. `MultiTree` is not an exception in practice — it upgrades `Closed_Loop` to `Open_Loop` (`MultiTreeNode:36`), so that combination does trace. Use `Information_Set` (or `Open_Loop`) for path-faithful play.
 
 or the same thing in code:
 
@@ -195,9 +197,12 @@ MCTSPlayer player = new MCTSPlayer(params);
 `nPrototypes` must equal the number of players; `evaluateState` throws on a mismatch. Two settings matter for
 experiments: `Information_Set`, so each leaf is redeterminised from the acting player's view (the paper's rule
 for imperfect information), and `reuseTree` off, because with reuse the stored statistics come from an older
-trajectory bag. Each leaf is valued as the real trajectory so far plus the single simulated leaf state; the
-intermediate states of the search path are not in the bag, and a decision with a single legal action never
-reaches the player's decision method, so that state is not observed either.
+trajectory bag. A decision with a single legal action never reaches the player's decision method, so that state
+is not observed.
+
+The opening state is the one place the bag can hold a state twice: `reset(state)` at the start of the game and
+the first `observe(gameState)` both add it, so values early in a game weight the opening position twice. That
+predates path-faithful leaves and is left as is, because changing it changes every JSON-Bag value.
 
 `json/players/jsonbag-mcts.json` is the Connect4 example. Its prototypes live under `Experiments/`, which is
 not checked in.

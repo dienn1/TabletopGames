@@ -86,6 +86,10 @@ public final class TokenBag extends AbstractMap<String, Integer> {
     /**
      * Starts logging adds, so {@link #rollback()} can undo them; used to value a state without copying the bag.
      * Nested calls are supported: each {@link #rollback()} undoes the adds made since its own call.
+     * <p>
+     * Only {@link #add(int, int)} is logged. A write through the Map view ({@code put}, {@code remove},
+     * {@code clear}) inside a recording scope is not undone, and {@link #clear()} does not reset the mark stack,
+     * so do not mutate the bag through the Map view while a scope is open.
      */
     public void startRecording() {
         if (recordedIds == null) {
