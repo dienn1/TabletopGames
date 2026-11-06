@@ -72,6 +72,20 @@ public class PathFaithfulLeafTest {
     }
 
     @Test
+    public void multiTreeValuesLeavesWithThePathWhenAsked() {
+        RecordingHeuristic heuristic = play(true, "Information_Set", "MultiTree", 13L);
+        assertFalse("no iterations ran", heuristic.paths.isEmpty());
+        boolean sawANonEmptyPath = false;
+        for (int i = 0; i < heuristic.paths.size(); i++) {
+            List<AbstractGameState> path = heuristic.paths.get(i);
+            if (path.isEmpty()) continue;
+            sawANonEmptyPath = true;
+            assertSame(heuristic.leaves.get(i), path.get(path.size() - 1));
+        }
+        assertTrue(sawANonEmptyPath);
+    }
+
+    @Test
     public void everyPathEndsAtTheLeafItValues() {
         RecordingHeuristic heuristic = play(true, "Information_Set", null, 11L);
         assertFalse("no iterations ran", heuristic.paths.isEmpty());
