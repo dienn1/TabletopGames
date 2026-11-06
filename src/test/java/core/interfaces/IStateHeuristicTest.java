@@ -5,9 +5,11 @@ import games.GameType;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 
 /**
@@ -47,5 +49,25 @@ public class IStateHeuristicTest {
         assertEquals("one evaluateState call per player", state.getNPlayers(), calls.get());
         for (int i = 0; i < values.length; i++)
             assertEquals(i + 1.0, values[i], 1e-12);
+    }
+
+    @Test
+    public void evaluatePathDefaultsToEvaluateAllAndTracksNothing() {
+        IStateHeuristic heuristic = new FixedValueHeuristic(0.25);
+        AbstractGameState gs = GameType.Connect4.createGameInstance(2, 3L).getGameState();
+
+        assertFalse("a stateless heuristic must not ask the tree to build a path", heuristic.tracksPath());
+        double[] expected = heuristic.evaluateAll(gs);
+        double[] actual = heuristic.evaluatePath(gs, List.of());
+        assertEquals(expected.length, actual.length);
+        for (int i = 0; i < expected.length; i++)
+            assertEquals(expected[i], actual[i], 0.0);
+    }
+
+    private record FixedValueHeuristic(double value) implements IStateHeuristic {
+        @Override
+        public double evaluateState(AbstractGameState gs, int playerId) {
+            return value;
+        }
     }
 }

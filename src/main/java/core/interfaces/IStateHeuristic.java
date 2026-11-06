@@ -2,6 +2,8 @@ package core.interfaces;
 
 import core.AbstractGameState;
 
+import java.util.List;
+
 public interface IStateHeuristic {
 
     /**
@@ -57,6 +59,30 @@ public interface IStateHeuristic {
         for (int i = 0; i < values.length; i++)
             values[i] = evaluateState(gs, i);
         return values;
+    }
+
+    /**
+     * True if this heuristic wants the simulated search path at each leaf. Default false, so the tree
+     * does not build a path for heuristics that cannot use one.
+     */
+    default boolean tracksPath() {
+        return false;
+    }
+
+    /**
+     * Value a leaf state, given the states the search simulated to reach it.
+     * <p>
+     * The default ignores the path and values the leaf alone, which is the behaviour of every
+     * heuristic written before paths existed.
+     *
+     * @param leaf the state to value; never null.
+     * @param path the simulated states from the first step after the root down to the leaf, in order.
+     *             It excludes the root observation (the player has already observed it) and includes
+     *             the leaf itself. Empty when the leaf is the root.
+     * @return one value per player, indexed by player id.
+     */
+    default double[] evaluatePath(AbstractGameState leaf, List<AbstractGameState> path) {
+        return evaluateAll(leaf);
     }
 
     default double minValue() {
