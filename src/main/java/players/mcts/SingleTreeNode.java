@@ -464,10 +464,23 @@ public class SingleTreeNode {
     }
 
     /**
-     * oneSearchIteration() implements the strategy for tree search (plus expansion, rollouts, backup and so on)
+     * One search iteration. Final so that every node class, present or future, gets the heuristic's
+     * iteration scope; subclasses override {@link #iterate()} instead.
+     */
+    public final void oneSearchIteration() {
+        params.heuristic.beginIteration();
+        try {
+            iterate();
+        } finally {
+            params.heuristic.endIteration();
+        }
+    }
+
+    /**
+     * iterate() implements the strategy for tree search (plus expansion, rollouts, backup and so on)
      * Its result is purely stored in the tree generated from root
      */
-    protected void oneSearchIteration() {
+    protected void iterate() {
         actionsInTree = new ArrayList<>();
         currentNodeTrajectory = new ArrayList<>();
         actionsInRollout = new ArrayList<>();
@@ -735,6 +748,8 @@ public class SingleTreeNode {
         }
         forwardModel.next(gs, act.copy());
         root.fmCallsCount++;
+        if (params.heuristic.tracksPath())
+            params.heuristic.observeSimulated(gs);
         if (params.opponentTreePolicy != MultiTree &&
                 params.opponentTreePolicy.selfOnlyTree &&
                 gs.getCurrentPlayer() != decisionPlayer)
@@ -765,6 +780,8 @@ public class SingleTreeNode {
             }
             forwardModel.next(gs, action);
             root.fmCallsCount++;
+            if (params.heuristic.tracksPath())
+                params.heuristic.observeSimulated(gs);
         }
     }
 
@@ -1168,39 +1185,12 @@ public class SingleTreeNode {
     }
 
     /**
-     * The states the search simulated to reach {@code leaf}, in order, for a path-aware heuristic.
-     * <p>
-     * Open loop and information set store the state a node <i>leads to</i> in {@code openLoopState},
-     * so the trajectory's states are s1..s_leaf, with the leaf already the last of them. Closed loop
-     * pins the state <i>at</i> the node in {@code state}, so the root entry is dropped and the leaf is
-     * appended. An empty list means the leaf is the root, whose state the player has already observed.
-     */
-    protected List<AbstractGameState> traceStates(AbstractGameState leaf) {
-        List<SingleTreeNode> visited = root.currentNodeTrajectory;
-        if (visited == null || visited.isEmpty())
-            return List.of();
-        List<AbstractGameState> path = new ArrayList<>(visited.size() + 1);
-        if (params.information == Closed_Loop) {
-            for (int i = 1; i < visited.size(); i++)
-                path.add(visited.get(i).state);
-            path.add(leaf);
-        } else {
-            for (SingleTreeNode node : visited)
-                path.add(node.openLoopState);
-            // a rollout advances past the last tree node, so its final state is not in the trajectory
-            if (path.get(path.size() - 1) != leaf)
-                path.add(leaf);
-        }
-        return path;
-    }
-
-    /**
-     * The single place a leaf is valued: builds the path when the heuristic wants one, and enforces the
-     * contract on the returned array.
+     * The single place a leaf is valued: the heuristic values it from what it recorded during this
+     * iteration when it tracks the path, and from the leaf alone otherwise.
      */
     protected double[] evaluateLeaf(AbstractGameState leaf) {
-        List<AbstractGameState> path = params.heuristic.tracksPath() ? traceStates(leaf) : List.of();
-        double[] values = params.heuristic.evaluatePath(leaf, path);
+        boolean traced = params.heuristic.tracksPath() && params.information != Closed_Loop;
+        double[] values = traced ? params.heuristic.evaluateTraced(leaf) : params.heuristic.evaluateAll(leaf);
         if (values == null || values.length != leaf.getNPlayers())
             throw new AssertionError("Heuristic returned " + (values == null ? "null" : values.length + " values")
                     + " for " + leaf.getNPlayers() + " players: " + params.heuristic);

@@ -58,11 +58,11 @@ public class MultiTreeNode extends SingleTreeNode {
         currentLocation[this.decisionPlayer] = roots[decisionPlayer];
     }
     /**
-     * oneSearchIteration() implements the strategy for tree search (plus expansion, rollouts, backup and so on)
+     * iterate() implements the strategy for tree search (plus expansion, rollouts, backup and so on)
      * Its result is purely stored in the tree generated from root
      */
     @Override
-    public void oneSearchIteration() {
+    protected void iterate() {
 
         if (debug)
             System.out.printf("%n%n%nStarting iteration...");

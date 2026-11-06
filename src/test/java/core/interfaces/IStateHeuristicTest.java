@@ -5,7 +5,6 @@ import games.GameType;
 import org.junit.Before;
 import org.junit.Test;
 
-import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
@@ -52,13 +51,16 @@ public class IStateHeuristicTest {
     }
 
     @Test
-    public void evaluatePathDefaultsToEvaluateAllAndTracksNothing() {
+    public void tracedDefaultsAreInertAndDelegateToEvaluateAll() {
         IStateHeuristic heuristic = new FixedValueHeuristic(0.25);
         AbstractGameState gs = GameType.Connect4.createGameInstance(2, 3L).getGameState();
 
         assertFalse("a stateless heuristic must not ask the tree to build a path", heuristic.tracksPath());
         double[] expected = heuristic.evaluateAll(gs);
-        double[] actual = heuristic.evaluatePath(gs, List.of());
+        heuristic.beginIteration();
+        heuristic.observeSimulated(gs);
+        heuristic.endIteration();
+        double[] actual = heuristic.evaluateTraced(gs);
         assertEquals(expected.length, actual.length);
         for (int i = 0; i < expected.length; i++)
             assertEquals(expected[i], actual[i], 0.0);

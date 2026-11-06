@@ -13,8 +13,8 @@ public class STNRollout extends SingleTreeNode {
     List<Pair<Integer, AbstractAction>> rolloutActions;
 
     @Override
-    protected void oneSearchIteration() {
-        super.oneSearchIteration();
+    protected void iterate() {
+        super.iterate();
 
         int expectedRolloutLength = params.rolloutLength;
         if (params.rolloutLengthPerPlayer) {

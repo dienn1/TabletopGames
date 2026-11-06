@@ -2,8 +2,6 @@ package core.interfaces;
 
 import core.AbstractGameState;
 
-import java.util.List;
-
 public interface IStateHeuristic {
 
     /**
@@ -70,18 +68,29 @@ public interface IStateHeuristic {
     }
 
     /**
-     * Value a leaf state, given the states the search simulated to reach it.
-     * <p>
-     * The default ignores the path and values the leaf alone, which is the behaviour of every
-     * heuristic written before paths existed.
-     *
-     * @param leaf the state to value; never null.
-     * @param path the simulated states from the first step after the root down to the leaf, in order.
-     *             It excludes the root observation (the player has already observed it) and includes
-     *             the leaf itself. Empty when the leaf is the root.
-     * @return one value per player, indexed by player id.
+     * Called once before each search iteration; a stateful heuristic opens a scope here.
      */
-    default double[] evaluatePath(AbstractGameState leaf, List<AbstractGameState> path) {
+    default void beginIteration() {
+    }
+
+    /**
+     * Called once after each search iteration; a stateful heuristic closes the scope here.
+     */
+    default void endIteration() {
+    }
+
+    /**
+     * Called once for every state the search simulates, immediately after the action that produced it.
+     * A path-aware heuristic records or tokenises the state here, while its content is still that step's.
+     */
+    default void observeSimulated(AbstractGameState gs) {
+    }
+
+    /**
+     * Value the leaf from whatever the heuristic recorded between beginIteration() and endIteration().
+     * The default values the leaf alone, which is the behaviour of every heuristic that does not opt in.
+     */
+    default double[] evaluateTraced(AbstractGameState leaf) {
         return evaluateAll(leaf);
     }
 

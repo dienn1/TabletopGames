@@ -14,8 +14,8 @@ public class MTNRollout extends MultiTreeNode {
     }
 
     @Override
-    public void oneSearchIteration() {
-        super.oneSearchIteration();
+    protected void iterate() {
+        super.iterate();
         // Then we check the expected invariants
 
         // Now we can run some tests on this

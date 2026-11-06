@@ -17,10 +17,11 @@ import static org.junit.Assert.*;
 
 public class PathFaithfulLeafTest {
 
+    /** Records a COPY of every simulated state, because the search mutates its own state in place. */
     static class RecordingHeuristic implements IStateHeuristic {
         final boolean tracksPath;
-        final List<List<AbstractGameState>> paths = new ArrayList<>();
-        final List<AbstractGameState> leaves = new ArrayList<>();
+        final List<AbstractGameState> observed = new ArrayList<>();
+        int tracedCalls, allCalls;
 
         RecordingHeuristic(boolean tracksPath) {
             this.tracksPath = tracksPath;
@@ -37,10 +38,20 @@ public class PathFaithfulLeafTest {
         }
 
         @Override
-        public double[] evaluatePath(AbstractGameState leaf, List<AbstractGameState> path) {
-            leaves.add(leaf);
-            paths.add(List.copyOf(path));
+        public void observeSimulated(AbstractGameState gs) {
+            observed.add(gs.copy());
+        }
+
+        @Override
+        public double[] evaluateTraced(AbstractGameState leaf) {
+            tracedCalls++;
             return new double[leaf.getNPlayers()];
+        }
+
+        @Override
+        public double[] evaluateAll(AbstractGameState gs) {
+            allCalls++;
+            return new double[gs.getNPlayers()];
         }
     }
 
@@ -63,40 +74,45 @@ public class PathFaithfulLeafTest {
         return heuristic;
     }
 
+    /** True if two recorded states differ in the parts a Connect4 move changes. */
+    private static boolean differ(AbstractGameState a, AbstractGameState b) {
+        return a.getTurnCounter() != b.getTurnCounter() || a.getCurrentPlayer() != b.getCurrentPlayer();
+    }
+
     @Test
     public void aStatelessLeafDoesNotBuildAPath() {
         RecordingHeuristic heuristic = play(false, "Information_Set", null, 11L);
-        assertFalse("no iterations ran", heuristic.paths.isEmpty());
-        for (List<AbstractGameState> path : heuristic.paths)
-            assertTrue("tracksPath() is false, so no path should be built", path.isEmpty());
+        assertTrue("tracksPath() is false, so nothing should be pushed", heuristic.observed.isEmpty());
+        assertEquals("the leaf must be valued through evaluateAll", 0, heuristic.tracedCalls);
+        assertTrue("no leaves were valued", heuristic.allCalls > 0);
     }
 
     @Test
-    public void multiTreeValuesLeavesWithThePathWhenAsked() {
-        RecordingHeuristic heuristic = play(true, "Information_Set", "MultiTree", 13L);
-        assertFalse("no iterations ran", heuristic.paths.isEmpty());
-        boolean sawANonEmptyPath = false;
-        for (int i = 0; i < heuristic.paths.size(); i++) {
-            List<AbstractGameState> path = heuristic.paths.get(i);
-            if (path.isEmpty()) continue;
-            sawANonEmptyPath = true;
-            assertSame(heuristic.leaves.get(i), path.get(path.size() - 1));
-        }
-        assertTrue(sawANonEmptyPath);
-    }
-
-    @Test
-    public void everyPathEndsAtTheLeafItValues() {
+    public void theTraceAdvancesAlongThePath() {
         RecordingHeuristic heuristic = play(true, "Information_Set", null, 11L);
-        assertFalse("no iterations ran", heuristic.paths.isEmpty());
-        boolean sawANonEmptyPath = false;
-        for (int i = 0; i < heuristic.paths.size(); i++) {
-            List<AbstractGameState> path = heuristic.paths.get(i);
-            if (path.isEmpty()) continue;
-            sawANonEmptyPath = true;
-            assertSame("the last path state must be the leaf being valued",
-                    heuristic.leaves.get(i), path.get(path.size() - 1));
-        }
-        assertTrue("the search never descended, so this test proves nothing", sawANonEmptyPath);
+        assertFalse("no states were pushed", heuristic.observed.isEmpty());
+        assertTrue("leaves must be valued through evaluateTraced", heuristic.tracedCalls > 0);
+        boolean sawProgression = false;
+        for (int i = 1; i < heuristic.observed.size(); i++)
+            if (differ(heuristic.observed.get(i - 1), heuristic.observed.get(i))) sawProgression = true;
+        assertTrue("every pushed state was identical: the path is not advancing", sawProgression);
+    }
+
+    @Test
+    public void multiTreeTracesTheSameWay() {
+        RecordingHeuristic heuristic = play(true, "Information_Set", "MultiTree", 13L);
+        assertFalse("no states were pushed", heuristic.observed.isEmpty());
+        boolean sawProgression = false;
+        for (int i = 1; i < heuristic.observed.size(); i++)
+            if (differ(heuristic.observed.get(i - 1), heuristic.observed.get(i))) sawProgression = true;
+        assertTrue(sawProgression);
+    }
+
+    @Test
+    public void closedLoopFallsBackToTheWholeLeafValue() {
+        RecordingHeuristic heuristic = play(true, "Closed_Loop", null, 17L);
+        assertTrue("closed loop does not advance through advanceState, so nothing is pushed", heuristic.observed.isEmpty());
+        assertEquals(0, heuristic.tracedCalls);
+        assertTrue(heuristic.allCalls > 0);
     }
 }
