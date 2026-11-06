@@ -17,10 +17,15 @@ import static org.junit.Assert.*;
 
 public class PathFaithfulLeafTest {
 
-    /** Records a COPY of every simulated state, because the search mutates its own state in place. */
+    /**
+     * Records a COPY of every simulated state, because the search mutates its own state in place.
+     * States are grouped per search iteration, which is the only way to tell a real path from the
+     * same state pushed over and over.
+     */
     static class RecordingHeuristic implements IStateHeuristic {
         final boolean tracksPath;
-        final List<AbstractGameState> observed = new ArrayList<>();
+        final List<List<AbstractGameState>> iterations = new ArrayList<>();
+        private final List<AbstractGameState> currentIteration = new ArrayList<>();
         int tracedCalls, allCalls;
 
         RecordingHeuristic(boolean tracksPath) {
@@ -38,8 +43,18 @@ public class PathFaithfulLeafTest {
         }
 
         @Override
+        public void beginIteration() {
+            currentIteration.clear();
+        }
+
+        @Override
+        public void endIteration() {
+            iterations.add(List.copyOf(currentIteration));
+        }
+
+        @Override
         public void observeSimulated(AbstractGameState gs) {
-            observed.add(gs.copy());
+            currentIteration.add(gs.copy());
         }
 
         @Override
@@ -53,13 +68,32 @@ public class PathFaithfulLeafTest {
             allCalls++;
             return new double[gs.getNPlayers()];
         }
+
+        int pushedStates() {
+            int total = 0;
+            for (List<AbstractGameState> iteration : iterations) total += iteration.size();
+            return total;
+        }
+
+        /** True when some iteration pushed two states in a row that differ, i.e. the trace moved. */
+        boolean traceAdvancesWithinAnIteration() {
+            for (List<AbstractGameState> iteration : iterations)
+                for (int i = 1; i < iteration.size(); i++)
+                    if (differ(iteration.get(i - 1), iteration.get(i))) return true;
+            return false;
+        }
     }
 
     private static RecordingHeuristic play(boolean tracksPath, String information,
                                            String opponentTreePolicy, long seed) {
+        return play(tracksPath, information, opponentTreePolicy, 0, seed);
+    }
+
+    private static RecordingHeuristic play(boolean tracksPath, String information,
+                                           String opponentTreePolicy, int rolloutLength, long seed) {
         RecordingHeuristic heuristic = new RecordingHeuristic(tracksPath);
         MCTSParams params = new MCTSParams();
-        params.setParameterValue("rolloutLength", 0);
+        params.setParameterValue("rolloutLength", rolloutLength);
         params.setParameterValue("information", information);
         if (opponentTreePolicy != null)
             params.setParameterValue("opponentTreePolicy", opponentTreePolicy);
@@ -82,7 +116,7 @@ public class PathFaithfulLeafTest {
     @Test
     public void aStatelessLeafDoesNotBuildAPath() {
         RecordingHeuristic heuristic = play(false, "Information_Set", null, 11L);
-        assertTrue("tracksPath() is false, so nothing should be pushed", heuristic.observed.isEmpty());
+        assertEquals("tracksPath() is false, so nothing should be pushed", 0, heuristic.pushedStates());
         assertEquals("the leaf must be valued through evaluateAll", 0, heuristic.tracedCalls);
         assertTrue("no leaves were valued", heuristic.allCalls > 0);
     }
@@ -90,28 +124,33 @@ public class PathFaithfulLeafTest {
     @Test
     public void theTraceAdvancesAlongThePath() {
         RecordingHeuristic heuristic = play(true, "Information_Set", null, 11L);
-        assertFalse("no states were pushed", heuristic.observed.isEmpty());
+        assertTrue("no states were pushed", heuristic.pushedStates() > 0);
         assertTrue("leaves must be valued through evaluateTraced", heuristic.tracedCalls > 0);
-        boolean sawProgression = false;
-        for (int i = 1; i < heuristic.observed.size(); i++)
-            if (differ(heuristic.observed.get(i - 1), heuristic.observed.get(i))) sawProgression = true;
-        assertTrue("every pushed state was identical: the path is not advancing", sawProgression);
+        assertTrue("every pushed state was identical: the path is not advancing",
+                heuristic.traceAdvancesWithinAnIteration());
     }
 
     @Test
     public void multiTreeTracesTheSameWay() {
         RecordingHeuristic heuristic = play(true, "Information_Set", "MultiTree", 13L);
-        assertFalse("no states were pushed", heuristic.observed.isEmpty());
-        boolean sawProgression = false;
-        for (int i = 1; i < heuristic.observed.size(); i++)
-            if (differ(heuristic.observed.get(i - 1), heuristic.observed.get(i))) sawProgression = true;
-        assertTrue(sawProgression);
+        assertTrue("no states were pushed", heuristic.pushedStates() > 0);
+        assertTrue("every pushed state was identical: the path is not advancing",
+                heuristic.traceAdvancesWithinAnIteration());
     }
 
     @Test
-    public void closedLoopFallsBackToTheWholeLeafValue() {
+    public void closedLoopPushesNothingEvenWhenRolloutsRun() {
+        RecordingHeuristic heuristic = play(true, "Closed_Loop", null, 2, 19L);
+        assertEquals("a rollout in closed loop must not push states either: the leaf is merged by evaluateAll",
+                0, heuristic.pushedStates());
+        assertTrue(heuristic.allCalls > 0);
+    }
+
+    @Test
+    public void closedLoopNeverPushesAndFallsBackToTheWholeLeafValue() {
         RecordingHeuristic heuristic = play(true, "Closed_Loop", null, 17L);
-        assertTrue("closed loop does not advance through advanceState, so nothing is pushed", heuristic.observed.isEmpty());
+        assertEquals("closed loop does not advance through the search, so nothing may be pushed",
+                0, heuristic.pushedStates());
         assertEquals(0, heuristic.tracedCalls);
         assertTrue(heuristic.allCalls > 0);
     }

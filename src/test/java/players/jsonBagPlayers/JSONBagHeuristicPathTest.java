@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.List;
 
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
 
 public class JSONBagHeuristicPathTest {
 
@@ -96,8 +97,12 @@ public class JSONBagHeuristicPathTest {
     public void pathFaithfulDefaultsToTrueAndTheDescriptorCanTurnItOff() {
         assertTrue(heuristic().tracksPath());
 
+        String prototypeDir = "Experiments/valueFuncTest2/Connect4/prototype100_0_allSegFS_seg4_cum";
+        assumeTrue("the shipped prototypes are not part of the repository",
+                java.nio.file.Files.isDirectory(java.nio.file.Path.of(prototypeDir)));
+
         JSONObject json = new JSONObject();
-        json.put("prototypeDir", "C:/Users/Dien/iGGi/TAG/Experiments/valueFuncTest2/Connect4/prototype100_0_allSegFS_seg4_cum");
+        json.put("prototypeDir", prototypeDir);
         json.put("nPrototypes", 2);
         json.put("fullPrototypes", true);
         JSONObject off = new JSONObject();

@@ -748,7 +748,9 @@ public class SingleTreeNode {
         }
         forwardModel.next(gs, act.copy());
         root.fmCallsCount++;
-        if (params.heuristic.tracksPath())
+        // Closed_Loop never advances through the search (its descent reuses the pinned node state), so a
+        // push there would leave a bag the leaf evaluation cannot make sense of.
+        if (params.heuristic.tracksPath() && params.information != Closed_Loop)
             params.heuristic.observeSimulated(gs);
         if (params.opponentTreePolicy != MultiTree &&
                 params.opponentTreePolicy.selfOnlyTree &&
@@ -780,7 +782,7 @@ public class SingleTreeNode {
             }
             forwardModel.next(gs, action);
             root.fmCallsCount++;
-            if (params.heuristic.tracksPath())
+            if (params.heuristic.tracksPath() && params.information != Closed_Loop)
                 params.heuristic.observeSimulated(gs);
         }
     }

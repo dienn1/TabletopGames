@@ -60,8 +60,8 @@ public interface IStateHeuristic {
     }
 
     /**
-     * True if this heuristic wants the simulated search path at each leaf. Default false, so the tree
-     * does not build a path for heuristics that cannot use one.
+     * True if this heuristic wants the states the search simulates. Default false, so the search does
+     * not hand them over.
      */
     default boolean tracksPath() {
         return false;
