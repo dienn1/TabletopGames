@@ -13,7 +13,7 @@
     "prototypeDir": "Experiments/valueFuncTest2/Connect4/prototype100_0_allSegFS_seg4_cum",
     "nPrototypes": 2,
     "fullPrototypes": true,
-    "filterFile": "Experiments/valueFuncTest2/Connect4/prototype100_0_allSegFS_seg4_cum/features-top100.json",
+    "filterFile": "Experiments/valueFuncTest2/Connect4/prototype100_0_allSegFS_seg4_cum/features-top500.json",
     "pathFaithful": true
   }
 }
