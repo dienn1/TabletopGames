@@ -61,11 +61,13 @@ public class JSONBagHeuristic implements IStateHeuristic {
      *                "prototypeDir": "Experiments/valueFuncTest2/Connect4/prototype100_0_allSegFS_seg4_cum",
      *                "nPrototypes": 2,
      *                "fullPrototypes": true,
-     *                "filterFile": ".../features-top100.json" }
+     *                "filterFile": ".../features-top500.json" }
      * </pre>
-     * prototypeDir is required; nPrototypes defaults to 2, fullPrototypes to true, pathFaithful to false, and an absent
-     * or empty filterFile keeps every token. The prototypes are filtered before they are compiled: {@link PrototypeSet}
-     * interns every key it is given, so an unfiltered prototype would carry tokens the bag can never produce.
+     * prototypeDir is required; nPrototypes defaults to 2, fullPrototypes to true and pathFaithful to false. When
+     * filterFile is absent it defaults to {@code features-top500.json} inside the prototype directory, and a missing
+     * file is an error rather than a silent fallback to the full prototype. Pass {@code "filterFile": ""} to use every
+     * token deliberately. The prototypes are filtered before they are compiled: {@link PrototypeSet} interns every key
+     * it is given, so an unfiltered prototype would carry tokens the bag can never produce.
      * <p>
      * {@code "pathFaithful": true} opts into valuing a leaf from every state the search simulated below it (ignoring the
      * states the search simulated to reach it), at the cost of not tracking the path through the tree at all.
@@ -93,6 +95,8 @@ public class JSONBagHeuristic implements IStateHeuristic {
             throw new IllegalArgumentException("JSON-Bag nPrototypes must be at least 1, got " + nPrototypes);
         boolean full = booleanValue(json, "fullPrototypes", true);
         String filterFile = stringValue(json, "filterFile", "");
+        if (filterFile.isBlank() && !json.containsKey("filterFile"))
+            filterFile = dir + "/features-top500.json";
         boolean pathFaithful = booleanValue(json, "pathFaithful", false);
         List<String> filter = filterFile.isBlank() ? List.of() : Tokenizer.loadStringList(filterFile);
         if (!filterFile.isBlank() && filter.isEmpty())

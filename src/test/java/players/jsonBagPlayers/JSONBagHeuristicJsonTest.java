@@ -38,6 +38,7 @@ public class JSONBagHeuristicJsonTest {
             write(new File(dir, (full ? "full_" : "") + "prototype" + i + ".json"), new Gson().toJson(prototype));
         }
         write(new File(dir, "features-top2.json"), new Gson().toJson(new String[]{".gameType.DotsAndBoxes", ".player0"}));
+        write(new File(dir, "features-top500.json"), new Gson().toJson(new String[]{".gameType.DotsAndBoxes", ".player0"}));
         return dir;
     }
 
@@ -79,8 +80,37 @@ public class JSONBagHeuristicJsonTest {
         for (String token : heuristic.currentJSONBag.keySet())
             assertTrue("unexpected token " + token, whitelist.contains(token));
         // the prototypes must be filtered before they are compiled: prototype0 keeps both whitelisted tokens,
-        // prototype1 only .gameType.DotsAndBoxes, so an unfiltered compile would report {3, 3} here
+        // prototype1 only .gameType.DotsAndBoxes, so an unfiltered compile would report {2, 2} here
         assertArrayEquals(new int[]{2, 1}, heuristic.compiledPrototypes().mapSize);
+    }
+
+    @Test
+    public void defaultsToTheTop500FilterWhenNoFilterFileIsGiven() throws IOException {
+        File dir = writePrototypes(2, true);
+
+        JSONBagHeuristic heuristic = new JSONBagHeuristic(descriptor(dir, 2, true, null));
+        heuristic.reset(GameType.DotsAndBoxes.createGameInstance(2, 5L).getGameState());
+
+        // features-top500.json whitelists .player0 only, so an unfiltered compile would report {3, 3}
+        assertArrayEquals(new int[]{2, 1}, heuristic.compiledPrototypes().mapSize);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void aMissingDefaultTop500FilterFailsLoudly() throws IOException {
+        File dir = folder.newFolder("no-filter");
+        write(new File(dir, "full_prototype0.json"), new Gson().toJson(Map.of(".gameType.DotsAndBoxes", 3)));
+
+        new JSONBagHeuristic(descriptor(dir, 1, true, null));
+    }
+
+    @Test
+    public void anExplicitEmptyFilterFileKeepsEveryToken() throws IOException {
+        File dir = writePrototypes(2, true);
+
+        JSONBagHeuristic heuristic = new JSONBagHeuristic(descriptor(dir, 2, true, ""));
+        heuristic.reset(GameType.DotsAndBoxes.createGameInstance(2, 5L).getGameState());
+
+        assertArrayEquals(new int[]{2, 2}, heuristic.compiledPrototypes().mapSize);
     }
 
     @Test(expected = IllegalArgumentException.class)
@@ -93,6 +123,7 @@ public class JSONBagHeuristicJsonTest {
     @Test(expected = IllegalArgumentException.class)
     public void aMissingPrototypeFailsLoudly() throws IOException {
         File empty = folder.newFolder("empty");
+        write(new File(empty, "features-top500.json"), new Gson().toJson(new String[]{".gameType.DotsAndBoxes"}));
 
         new JSONBagHeuristic(descriptor(empty, 2, true, null));
     }
