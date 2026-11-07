@@ -94,8 +94,8 @@ public class JSONBagHeuristicPathTest {
     }
 
     @Test
-    public void pathFaithfulDefaultsToTrueAndTheDescriptorCanTurnItOff() {
-        assertTrue(heuristic().tracksPath());
+    public void pathFaithfulDefaultsToFalseAndTheDescriptorCanTurnItOn() {
+        assertFalse(heuristic().tracksPath());
 
         String prototypeDir = "Experiments/valueFuncTest2/Connect4/prototype100_0_allSegFS_seg4_cum";
         assumeTrue("the shipped prototypes are not part of the repository",
@@ -105,9 +105,9 @@ public class JSONBagHeuristicPathTest {
         json.put("prototypeDir", prototypeDir);
         json.put("nPrototypes", 2);
         json.put("fullPrototypes", true);
-        JSONObject off = new JSONObject();
-        off.putAll(json);
-        off.put("pathFaithful", false);
-        assertFalse(new JSONBagHeuristic(off).tracksPath());
+        JSONObject on = new JSONObject();
+        on.putAll(json);
+        on.put("pathFaithful", true);
+        assertTrue(new JSONBagHeuristic(on).tracksPath());
     }
 }

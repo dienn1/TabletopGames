@@ -13,7 +13,7 @@ import java.util.*;
  * <p>
  * Two evaluation modes share the same hot path:
  * <ul>
- *     <li>leaf-only ({@code pathFaithful = false}, and every non-MCTS caller): {@link #evaluateState} and
+ *     <li>leaf-only ({@code pathFaithful = false}, the default, and every non-MCTS caller): {@link #evaluateState} and
  *     {@link #evaluateAll} merge the state into the trajectory bag, score, and roll the merge back;</li>
  *     <li>traced ({@code pathFaithful = true}, driven by {@code MCTSPlayer}): {@link #beginIteration} opens a
  *     recording scope, {@link #observeSimulated} adds every state the search produces, and {@link #evaluateTraced}
@@ -36,7 +36,7 @@ public class JSONBagHeuristic implements IStateHeuristic {
     private final PrototypeSet compiled;
     private final TokenBag current;
     private double[] distanceBuffer;
-    private boolean pathFaithful = true;
+    private boolean pathFaithful = false;
 
     public JSONBagHeuristic(List<? extends Map<String, ? extends Number>> prototypes_) {
         this(prototypes_, new ArrayList<>());
@@ -63,11 +63,11 @@ public class JSONBagHeuristic implements IStateHeuristic {
      *                "fullPrototypes": true,
      *                "filterFile": ".../features-top100.json" }
      * </pre>
-     * prototypeDir is required; nPrototypes defaults to 2, fullPrototypes to true, pathFaithful to true, and an absent
+     * prototypeDir is required; nPrototypes defaults to 2, fullPrototypes to true, pathFaithful to false, and an absent
      * or empty filterFile keeps every token. The prototypes are filtered before they are compiled: {@link PrototypeSet}
      * interns every key it is given, so an unfiltered prototype would carry tokens the bag can never produce.
      * <p>
-     * {@code "pathFaithful": false} restores the old behaviour of valuing a leaf from the leaf alone (ignoring the
+     * {@code "pathFaithful": true} opts into valuing a leaf from every state the search simulated below it (ignoring the
      * states the search simulated to reach it), at the cost of not tracking the path through the tree at all.
      *
      * @param json the descriptor.
@@ -93,7 +93,7 @@ public class JSONBagHeuristic implements IStateHeuristic {
             throw new IllegalArgumentException("JSON-Bag nPrototypes must be at least 1, got " + nPrototypes);
         boolean full = booleanValue(json, "fullPrototypes", true);
         String filterFile = stringValue(json, "filterFile", "");
-        boolean pathFaithful = booleanValue(json, "pathFaithful", true);
+        boolean pathFaithful = booleanValue(json, "pathFaithful", false);
         List<String> filter = filterFile.isBlank() ? List.of() : Tokenizer.loadStringList(filterFile);
         if (!filterFile.isBlank() && filter.isEmpty())
             throw new IllegalArgumentException("JSON-Bag filter file " + filterFile + " is missing or empty");
@@ -160,7 +160,7 @@ public class JSONBagHeuristic implements IStateHeuristic {
 
     /**
      * True: this heuristic values a leaf from the states the search simulated to reach it, which only means
-     * anything if the tree hands those states over. {@code "pathFaithful": false} in the descriptor turns both
+     * anything if the tree hands those states over. {@code "pathFaithful": true} in the descriptor turns both
      * the scope and the traced valuation off, so the bag is valued from the leaf alone, as it was before.
      */
     @Override
