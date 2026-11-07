@@ -170,17 +170,13 @@ exception among the tree policies: it needs a non-null `MCGSStateKey` whatever h
     "class": "players.jsonBagPlayers.JSONBagHeuristic",
     "prototypeDir": "Experiments/valueFuncTest2/Connect4/prototype100_0_allSegFS_seg4_cum",
     "nPrototypes": 2, "fullPrototypes": true,
-    "filterFile": "Experiments/valueFuncTest2/Connect4/prototype100_0_allSegFS_seg4_cum/features-top500.json"
+    "filterFile": "Experiments/valueFuncTest2/Connect4/prototype100_0_allSegFS_seg4_cum/features-top100.json"
   }
 }
 ```
 
-`prototypeDir` is required; `nPrototypes` defaults to 2 and `fullPrototypes` to true. When `filterFile` is
-absent the heuristic uses `features-top500.json` from inside `prototypeDir`, and a missing file throws rather
-than silently falling back to the full prototype — an unfiltered prototype carries tokens the bag can never
-produce, so the distance to it is measuring the wrong thing. Pass `"filterFile": ""` to use every token
-deliberately (the `JSONBagOSLAPlayer` constructors and the `Tokenizer` helpers keep the same convention:
-an empty collection means no filtering).
+`prototypeDir` is required; `nPrototypes` defaults to 2, `fullPrototypes` to true, and an absent or empty
+`filterFile` keeps every token.
 
 **Path-faithful leaves (opt-in).** By default a leaf is valued from the observed trajectory plus the leaf state alone. Setting `"pathFaithful": true` in the heuristic descriptor instead values it over the observed trajectory plus every state the search simulated below the decision point, each counted once: the value then describes the line the search took, not just the position it ended at. The search hands each simulated state to the heuristic as it is produced, which is why this works for every tree policy, opponent tree policy, backup policy and determinisation mode with no JSON-Bag code in the search. The search code is the same either way, but the leaf value is not, so the tree it explores differs too.
 
