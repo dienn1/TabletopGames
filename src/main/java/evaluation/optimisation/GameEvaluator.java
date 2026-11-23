@@ -48,8 +48,9 @@ public class GameEvaluator implements SolutionEvaluator {
      * @param params                  The NTBEAParameters object that defines any parameter settings
      * @param opponents               A List of opponents to be played against. In each trial a random set of these opponents will be
      *                                used in addition to the main agent being tested.
-     *                                To use the same set of opponents in each game, this should contain N-1 AbstractPlayers, where
-     *                                N is the number of players in the game.
+     *                                To use the same set of opponents in each game, this should contain N-1 AbstractPlayers when
+     *                                tuning a player, and N AbstractPlayers when tuning a game, where N is the number of players.
+     *                                With duplicate avoidance enabled and too few opponents, the constructor throws.
      * @param avoidOpponentDuplicates If this is true, then each individual in opponents will only be used once per game.
      *                                If this is false, then it is important not to use AbstractPlayers that maintain
      *                                any state, or that make any use of their playerId. (So RandomPlayer is fine.)
@@ -70,7 +71,8 @@ public class GameEvaluator implements SolutionEvaluator {
         this.opponents = opponents;
         this.rnd = new Random(params.seed);
         this.avoidOppDupes = avoidOpponentDuplicates && opponents.size() > 1;
-        if (avoidOppDupes && opponents.size() < nPlayers - 1)
+        int requiredOpponents = params.tuningGame ? nPlayers : nPlayers - 1;
+        if (avoidOppDupes && opponents.size() < requiredOpponents)
             throw new AssertionError("Insufficient Opponents to avoid duplicates");
     }
 
@@ -141,11 +143,16 @@ public class GameEvaluator implements SolutionEvaluator {
         // create a random permutation of opponents - this is used if we want to avoid opponent duplicates
         // if we allow duplicates, then we randomise them all independently
         List<Integer> opponentOrdering = IntStream.range(0, opponents.size()).boxed().collect(toList());
-        Collections.shuffle(opponentOrdering);
+        if (avoidOppDupes) {
+            // Seed from the evaluator RNG so a seeded run is reproducible. StableNTBEA calls
+            // setupPlayers once per position loop, so the opponent field is reshuffled between
+            // position runs; this is documented in the tuning implementation record.
+            Collections.shuffle(opponentOrdering, rnd);
+        }
         int count = 0;
         for (int i = 0; i < nTeams; i++) {
             if (params.mode != CoopNTBEA && i != teamIndex) {
-                int oppIndex = (avoidOppDupes) ? count : rnd.nextInt(opponents.size());
+                int oppIndex = (avoidOppDupes) ? opponentOrdering.get(count) : rnd.nextInt(opponents.size());
                 count = (count + 1) % nTeams;
                 allPlayers.add(opponents.get(oppIndex).copy());
             } else {
