@@ -68,3 +68,8 @@ Experiments/
 # Agent task scripts (benchmark harness, quality gate): local tooling, not part of the repo
 agent_scripts/
 /.hermes
+
+# Local credentials and deployment wrapper
+.env
+.env.example
+deploy.sh
