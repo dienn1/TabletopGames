@@ -1,8 +1,9 @@
 package players.jsonBagPlayers;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import core.AbstractGameState;
 import games.GameType;
-import org.apache.commons.lang3.NotImplementedException;
 import org.junit.Test;
 
 import java.util.*;
@@ -12,21 +13,30 @@ import static org.junit.Assert.*;
 /**
  * Unit tests for {@link Tokenizer}: the JSON-Bag representation of a game trajectory.
  * <p>
- * The defaults of the convenience overloads differ between the String and Object entry points
- * ({@code tokenize(Object)} tokenizes with ordered=true, {@code tokenize(String)} with ordered=false),
- * so most tests call the explicit overload to pin down the behaviour under test.
+ * The tokeniser is configured with {@link TokenizeOptions}; the tests use the array mode explicitly where the
+ * distinction matters.
  */
 public class JSONBagTokenizerTest {
 
-    private static Map<String, Integer> tokenize(String json, boolean ordered, boolean numSuffixFrequency,
-                                                 boolean filterPlayer, Set<String> filterSet, boolean whitelist) {
-        return Tokenizer.tokenize(json, "", ordered, "both", numSuffixFrequency, filterPlayer,
-                false, false, filterSet, whitelist);
+    private static Map<String, Integer> tokenize(String json) {
+        return Tokenizer.tokenize(json, TokenizeOptions.DEFAULT);
+    }
+
+    private static Map<String, Integer> tokenize(String json, TokenizeOptions.ArrayTokens arrays,
+                                                 boolean numSuffixFrequency, boolean filterPlayer,
+                                                 Set<String> filterSet, boolean whitelist) {
+        return Tokenizer.tokenize(json, new TokenizeOptions("", arrays, numSuffixFrequency, filterPlayer,
+                false, false, filterSet, whitelist));
+    }
+
+    private static Map<String, Integer> tokenize(String json, TokenizeOptions.ArrayTokens arrays,
+                                                 boolean numSuffixFrequency) {
+        return tokenize(json, arrays, numSuffixFrequency, false, Set.of(), false);
     }
 
     @Test
     public void flatObjectProducesKeyValueTokenAndNumericFrequency() {
-        Map<String, Integer> bag = Tokenizer.tokenize("{\"a\":1}");
+        Map<String, Integer> bag = tokenize("{\"a\":1}");
         assertEquals(1, bag.get(".a.1").intValue());
         // the numeric value also contributes its base prefix, counted with the value as frequency
         assertEquals(1, bag.get(".a").intValue());
@@ -34,14 +44,14 @@ public class JSONBagTokenizerTest {
 
     @Test
     public void numericFrequencyUsesTheNumericValueAsCount() {
-        Map<String, Integer> bag = Tokenizer.tokenize("{\"a\":3}");
+        Map<String, Integer> bag = tokenize("{\"a\":3}");
         assertEquals(3, bag.get(".a").intValue());
         assertEquals(1, bag.get(".a.3").intValue());
     }
 
     @Test
     public void numericFrequencyAccumulatesAcrossArrayItems() {
-        Map<String, Integer> bag = Tokenizer.tokenize("{\"xs\":[1,2]}");
+        Map<String, Integer> bag = tokenize("{\"xs\":[1,2]}");
         assertEquals(3, bag.get(".xs").intValue());
         assertEquals(1, bag.get(".xs.1").intValue());
         assertEquals(1, bag.get(".xs.2").intValue());
@@ -49,28 +59,28 @@ public class JSONBagTokenizerTest {
 
     @Test
     public void numericFrequencyIsNotAppliedToNonIntegers() {
-        Map<String, Integer> bag = Tokenizer.tokenize("{\"a\":1.5}");
+        Map<String, Integer> bag = tokenize("{\"a\":1.5}");
         assertTrue("value token expected", bag.containsKey(".a.1.5"));
         assertFalse("non-integer values must not contribute a base-prefix frequency", bag.containsKey(".a"));
     }
 
     @Test
     public void numericFrequencyIsNotAppliedToZeroOrNegativeValues() {
-        assertFalse(Tokenizer.tokenize("{\"a\":0}").containsKey(".a"));
-        assertFalse(Tokenizer.tokenize("{\"a\":-2}").containsKey(".a"));
-        assertTrue(Tokenizer.tokenize("{\"a\":-2}").containsKey(".a.-2"));
+        assertFalse(tokenize("{\"a\":0}").containsKey(".a"));
+        assertFalse(tokenize("{\"a\":-2}").containsKey(".a"));
+        assertTrue(tokenize("{\"a\":-2}").containsKey(".a.-2"));
     }
 
     @Test
     public void numericFrequencyCanBeDisabled() {
-        Map<String, Integer> bag = tokenize("{\"a\":3}", false, false, false, null, false);
+        Map<String, Integer> bag = tokenize("{\"a\":3}", TokenizeOptions.ArrayTokens.BOTH, false);
         assertEquals(1, bag.get(".a.3").intValue());
         assertFalse(bag.containsKey(".a"));
     }
 
     @Test
-    public void orderedModeAddsBothIndexedAndUnindexedArrayTokens() {
-        Map<String, Integer> bag = tokenize("{\"xs\":[7,8]}", true, false, false, null, false);
+    public void bothModeAddsIndexedAndUnindexedArrayTokens() {
+        Map<String, Integer> bag = tokenize("{\"xs\":[7,8]}", TokenizeOptions.ArrayTokens.BOTH, false);
         assertTrue(bag.containsKey(".xs[0].7"));
         assertTrue(bag.containsKey(".xs[1].8"));
         assertTrue(bag.containsKey(".xs.7"));
@@ -78,48 +88,105 @@ public class JSONBagTokenizerTest {
     }
 
     @Test
-    public void unorderedModeIgnoresArrayPositions() {
-        Map<String, Integer> bag = tokenize("{\"xs\":[7,8]}", false, false, false, null, false);
+    public void unindexedModeIgnoresArrayPositions() {
+        Map<String, Integer> bag = tokenize("{\"xs\":[7,8]}", TokenizeOptions.ArrayTokens.UNINDEXED, false);
         assertFalse(bag.keySet().stream().anyMatch(k -> k.contains("[")));
         assertEquals(1, bag.get(".xs.7").intValue());
         assertEquals(1, bag.get(".xs.8").intValue());
     }
 
     @Test
-    public void orderedModeEmitsOnlyIndexedArrayTokens() {
-        Map<String, Integer> bag = Tokenizer.tokenize("{\"xs\":[7,8]}", "", true, "ordered",
-                false, false, false, false, null, false);
+    public void indexedModeEmitsOnlyIndexedArrayTokens() {
+        Map<String, Integer> bag = tokenize("{\"xs\":[7,8]}", TokenizeOptions.ArrayTokens.INDEXED, false);
         assertTrue(bag.containsKey(".xs[0].7"));
         assertTrue(bag.containsKey(".xs[1].8"));
         assertFalse(bag.containsKey(".xs.7"));
     }
 
     @Test
+    public void outerUnindexedModeDropsOnlyTheOutermostArrayIndex() {
+        Map<String, Integer> bag = tokenize("{\"xs\":[[1,2]]}", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, false);
+        Map<String, Integer> expected = new TreeMap<>();
+        expected.put(".xs[0].1", 1);
+        expected.put(".xs[1].2", 1);
+        expected.put(".xs.1", 1);
+        expected.put(".xs.2", 1);
+        assertEquals(expected, new TreeMap<>(bag));
+    }
+
+    @Test
+    public void trajectoryTokenisationMatchesPerStateBags() {
+        List<JsonElement> states = List.of(
+                JsonParser.parseString("{\"a\":[1,2]}"),
+                JsonParser.parseString("{\"a\":[3],\"b\":{\"c\":4}}"));
+        TokenizeOptions options = new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false,
+                false, false, Set.of(), false);
+
+        Map<String, Integer> expected = new HashMap<>();
+        for (JsonElement state : states) Tokenizer.merge(expected, Tokenizer.tokenize(state, options));
+
+        Map<String, Integer> actual = Tokenizer.tokenizeTrajectory(states, options);
+        assertEquals(new TreeMap<>(expected), new TreeMap<>(actual));
+        assertFalse("the outer trajectory sequence must not add index tokens",
+                actual.keySet().stream().anyMatch(k -> k.startsWith("[")));
+
+        TokenBag bag = new TokenBag(new TokenDictionary());
+        Tokenizer.tokenizeTrajectoryInto(states, bag, options);
+        assertEquals(new TreeMap<>(expected), new TreeMap<>(bag));
+    }
+
+    @Test
+    public void trajectoryFilterIsAppliedAndIntoUsesTheBagFilter() {
+        List<JsonElement> states = List.of(
+                JsonParser.parseString("{\"a\":[1,2]}"),
+                JsonParser.parseString("{\"a\":[3],\"b\":{\"c\":4}}"));
+        Set<String> whitelist = Set.of(".a.1", ".b.c.4");
+        TokenizeOptions filteredOptions = new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true,
+                false, false, false, whitelist, true);
+
+        Map<String, Integer> trajectory = Tokenizer.tokenizeTrajectory(states, filteredOptions);
+        assertEquals(whitelist, trajectory.keySet());
+        assertEquals(Integer.valueOf(1), trajectory.get(".a.1"));
+        assertEquals(Integer.valueOf(1), trajectory.get(".b.c.4"));
+
+        TokenDictionary dictionary = new TokenDictionary();
+        dictionary.setFilter(whitelist, true);
+        TokenBag bag = new TokenBag(dictionary);
+        TokenizeOptions noFilter = new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true,
+                false, false, false, Set.of(), false);
+        Tokenizer.tokenizeTrajectoryInto(states, bag, noFilter);
+        assertEquals(whitelist, bag.keySet());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> Tokenizer.tokenizeTrajectoryInto(states, bag, filteredOptions));
+    }
+
+    @Test
     public void nestedObjectsCarryTheParentKeyAsPrefix() {
-        Map<String, Integer> bag = tokenize("{\"a\":{\"b\":2}}", false, false, false, null, false);
+        Map<String, Integer> bag = tokenize("{\"a\":{\"b\":2}}", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, false);
         assertEquals(1, bag.get(".a.b.2").intValue());
     }
 
     @Test
     public void nullAndMissingValuesAreTokenizedAsNull() {
-        Map<String, Integer> bag = tokenize("{\"a\":null}", false, false, false, null, false);
+        Map<String, Integer> bag = tokenize("{\"a\":null}", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, false);
         assertEquals(1, bag.get(".a.null").intValue());
     }
 
     @Test
     public void filterPlayerSkipsObjectsOwnedByOtherPlayers() {
         String json = "{\"player\":1,\"v\":5}";
-        assertTrue(tokenize(json, false, false, true, null, false).isEmpty());
-        assertFalse(tokenize(json, false, false, false, null, false).isEmpty());
+        assertTrue(tokenize(json, TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, false, true, null, false).isEmpty());
+        assertFalse(tokenize(json, TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, false, false, null, false).isEmpty());
 
         // player 0 is the tokenizing player, so its objects are kept
         String playerZero = "{\"player\":0,\"v\":5}";
-        assertFalse(tokenize(playerZero, false, false, true, null, false).isEmpty());
+        assertFalse(tokenize(playerZero, TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, false, true, null, false).isEmpty());
     }
 
     @Test
     public void whitelistFilterKeepsOnlyListedTokens() {
-        Map<String, Integer> bag = tokenize("{\"a\":1,\"b\":2}", false, false, false,
+        Map<String, Integer> bag = tokenize("{\"a\":1,\"b\":2}", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, false, false,
                 new HashSet<>(Collections.singletonList(".a.1")), true);
         assertEquals(Collections.singleton(".a.1"), bag.keySet());
     }
@@ -132,7 +199,7 @@ public class JSONBagTokenizerTest {
         String json = "{\"grid\":[[1,2],[3,4]],\"xs\":[{\"a\":5}]}";
         Set<String> whitelist = new HashSet<>(Collections.singletonList(".grid[0][1].2"));
 
-        Map<String, Integer> bag = tokenize(json, true, true, false, whitelist, true);
+        Map<String, Integer> bag = tokenize(json, TokenizeOptions.ArrayTokens.BOTH, true, false, whitelist, true);
 
         assertEquals(Collections.singleton(".grid[0][1].2"), bag.keySet());
         assertEquals(Integer.valueOf(1), bag.get(".grid[0][1].2"));
@@ -148,7 +215,9 @@ public class JSONBagTokenizerTest {
         assertTrue("a fresh CantStop state must expose its nested marker array",
                 all.keySet().stream().anyMatch(k -> k.startsWith(".playerMarkerPositions[")));
 
-        Map<String, Integer> everything = new HashMap<>(Tokenizer.tokenize(gs, new HashSet<>(all.keySet()), true));
+        Map<String, Integer> everything = new HashMap<>(Tokenizer.tokenize(gs,
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false,
+                        new HashSet<>(all.keySet()), true)));
         assertEquals(all, everything);
 
         Set<String> subset = new HashSet<>();
@@ -159,12 +228,13 @@ public class JSONBagTokenizerTest {
                 subset.size() == all.size());
         Map<String, Integer> expected = new HashMap<>(all);
         expected.keySet().retainAll(subset);
-        assertEquals(expected, new HashMap<>(Tokenizer.tokenize(gs, subset, true)));
+        assertEquals(expected, new HashMap<>(Tokenizer.tokenize(gs,
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, subset, true))));
     }
 
     @Test
     public void nestedArraysRepeatTokensAlongEveryRecursionPath() {
-        // Pins the multiplicities, not just the token set: emitUnordered ignores the `ordered` flag for mode=both, so
+        // Pins the multiplicities, not just the token set: BOTH emits indexed and unindexed copies at every array level, so
         // every array level re-walks its subtree and the paths reconverge. `.a[0].1` is reached twice, which the bag
         // counts, and the counts feed the Jensen-Shannon normalisation. Any rewrite of the traversal (a streaming
         // writer, say) has to reproduce this multiset exactly.
@@ -182,8 +252,8 @@ public class JSONBagTokenizerTest {
         expected.put(".a[1].2", 1);
         expected.put(".a[1]", 2);
 
-        Map<String, Integer> bag = Tokenizer.tokenize("{\"a\":[[1,2]]}", "", true, "both",
-                true, false, false, false, null, false);
+        Map<String, Integer> bag = Tokenizer.tokenize("{\"a\":[[1,2]]}",
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, Set.of(), false));
 
         assertEquals(expected, new TreeMap<>(bag));
     }
@@ -191,20 +261,15 @@ public class JSONBagTokenizerTest {
     @Test
     public void blacklistFilterRemovesListedTokens() {
         Set<String> blacklist = new HashSet<>(Arrays.asList(".a.1", ".a"));
-        Map<String, Integer> bag = tokenize("{\"a\":1,\"b\":2}", false, true, false, blacklist, false);
+        Map<String, Integer> bag = tokenize("{\"a\":1,\"b\":2}", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, true, false, blacklist, false);
         assertFalse(bag.containsKey(".a.1"));
         assertFalse(bag.containsKey(".a"));
         assertTrue(bag.containsKey(".b.2"));
     }
 
-    @Test(expected = NotImplementedException.class)
-    public void charModeIsExplicitlyUnsupported() {
-        Tokenizer.tokenize("{\"a\":1}", "", false, "char", false, false, false, false, null, false);
-    }
-
     @Test
     public void invalidJsonIsTokenizedAsAPrimitiveString() {
-        Map<String, Integer> bag = Tokenizer.tokenize("not json at all");
+        Map<String, Integer> bag = tokenize("not json at all");
         assertEquals(1, bag.get(".not json at all").intValue());
     }
 
@@ -283,8 +348,9 @@ public class JSONBagTokenizerTest {
 
     @Test
     public void binningRoundsCoordinatesDownToMultiplesOfTwo() {
-        Map<String, Integer> bag = Tokenizer.tokenize("{\"x\":5,\"y\":3}", "", false, "both",
-                false, false, true, false, null, false);
+        Map<String, Integer> bag = Tokenizer.tokenize("{\"x\":5,\"y\":3}",
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, false, false, true, false,
+                        Set.of(), false));
 
         assertTrue("x should be binned to 4 but got " + bag, bag.containsKey(".x.4"));
         assertTrue("y should be binned to 2 but got " + bag, bag.containsKey(".y.2"));
@@ -294,10 +360,12 @@ public class JSONBagTokenizerTest {
 
     @Test
     public void pairXYEmitsASingleCombinedTokenInsteadOfTheCoordinates() {
-        Map<String, Integer> paired = Tokenizer.tokenize("{\"x\":5,\"y\":3}", "", false, "both",
-                false, false, false, true, null, false);
-        Map<String, Integer> unpaired = Tokenizer.tokenize("{\"x\":5,\"y\":3}", "", false, "both",
-                false, false, false, false, null, false);
+        Map<String, Integer> paired = Tokenizer.tokenize("{\"x\":5,\"y\":3}",
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, false, false, false, true,
+                        Set.of(), false));
+        Map<String, Integer> unpaired = Tokenizer.tokenize("{\"x\":5,\"y\":3}",
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, false, false, false, false,
+                        Set.of(), false));
 
         assertTrue("combined token expected but got " + paired, paired.containsKey(".x.5.y.3"));
         assertFalse(paired.containsKey(".x.5"));

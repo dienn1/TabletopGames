@@ -145,7 +145,8 @@ public class JSONBagMCTSPlayerTest {
         assertNotEquals(CoreConstants.GameResult.GAME_ONGOING, game.getGameState().getGameStatus());
         // the bag is filtered by the descriptor's whitelist, so compare against a filtered opening state
         Set<String> whitelist = new HashSet<>(Tokenizer.loadStringList(filter.toAbsolutePath().toString()));
-        int opening = Tokenizer.tokenize(GameType.Connect4.createGameInstance(2, 2026L).getGameState(), whitelist, true).size();
+        int opening = Tokenizer.tokenize(GameType.Connect4.createGameInstance(2, 2026L).getGameState(),
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, whitelist, true)).size();
         assertTrue("the trajectory bag must grow past the filtered opening state (" + opening + "), was "
                         + heuristic.currentJSONBag.size(),
                 heuristic.currentJSONBag.size() > opening);

@@ -15,8 +15,9 @@ public class TokenizerTest {
         filterSet = new HashSet<>();
         Map<String, Integer> jsonBag;
 
-//        jsonBag = Tokenizer.tokenize(jsonString);
-        jsonBag = Tokenizer.tokenize(jsonString, filterSet, true);
+//        jsonBag = Tokenizer.tokenize(jsonString, TokenizeOptions.DEFAULT);
+        jsonBag = Tokenizer.tokenize(jsonString, new TokenizeOptions("", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED,
+                true, false, false, false, filterSet, true));
 //        Tokenizer.filter(jsonBag, filterSet, true);
         System.out.println(jsonBag.size());
         jsonBag.forEach((key, value) -> System.out.println(key + " : " + value));

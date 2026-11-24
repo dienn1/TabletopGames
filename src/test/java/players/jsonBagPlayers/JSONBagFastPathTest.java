@@ -188,7 +188,8 @@ public class JSONBagFastPathTest {
     @Test
     public void hugeNumericFrequenciesStayNonNegativeAndFinite() {
         String json = "{\"k\":[2147483648,2147483648]}";
-        Map<String, Integer> bag = Tokenizer.tokenize(json, "", false, "both", true, false, false, false, null, false);
+        Map<String, Integer> bag = Tokenizer.tokenize(json,
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, true, false, false, false, null, false));
         for (Map.Entry<String, Integer> e : bag.entrySet()) {
             assertTrue("token " + e.getKey() + " has negative count " + e.getValue(), e.getValue() >= 0);
         }
@@ -200,8 +201,8 @@ public class JSONBagFastPathTest {
         assertEquals(0.0, selfDistance, 0.0);
 
         // and the dense path must agree that a bag is at distance zero from itself, with no NaN in the loop
-        TokenBag dense = (TokenBag) Tokenizer.tokenize("{\"k\":[2147483648,2147483648]}", "", false,
-                "both", true, false, false, false, null, false);
+        TokenBag dense = (TokenBag) Tokenizer.tokenize("{\"k\":[2147483648,2147483648]}",
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, true, false, false, false, null, false));
         PrototypeSet prototypes = PrototypeSet.compile(List.of(dense, dense), dense.dictionary());
         double[] out = new double[2];
         prototypes.distances(dense, out);
@@ -214,8 +215,8 @@ public class JSONBagFastPathTest {
 
     @Test
     public void densePathRejectsWhatTheKeyedApiRejects() {
-        TokenBag bag = (TokenBag) Tokenizer.tokenize("{\"a\":1,\"b\":1}", "", false, "both", true,
-                false, false, false, null, false);
+        TokenBag bag = (TokenBag) Tokenizer.tokenize("{\"a\":1,\"b\":1}",
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, true, false, false, false, null, false));
         PrototypeSet prototypes = PrototypeSet.compile(List.of(bag), bag.dictionary());
 
         // a buffer that cannot hold one distance per prototype

@@ -12,7 +12,6 @@ import com.google.gson.reflect.TypeToken;
 import core.AbstractGameState;
 import core.AbstractGameStateContainer;
 import evaluation.containers.GameStateContainerFactory;
-import org.apache.commons.lang3.NotImplementedException;
 
 import java.io.FileReader;
 import java.io.IOException;
@@ -28,12 +27,14 @@ import java.util.*;
  * allocation, no string building and no second pass to hash it. The {@code Map<String,Integer>} returned by the
  * public entry points is a view over the same dense counts.
  * <p>
- * Two behaviours are worth knowing about:
- * <ul>
- *   <li>With {@code mode=both} each atomic value is emitted twice - once with array indices and once without.</li>
- *   <li>With {@code numSuffixFrequency} a positive integer value also adds its bare key as a token, counted with the
- *       value as its frequency.</li>
- * </ul>
+ * Tokenisation is configured with {@link TokenizeOptions}. The normal in-game path uses
+ * {@link TokenizeOptions.ArrayTokens#BOTH}; {@link TokenizeOptions.ArrayTokens#OUTER_UNINDEXED} is the legacy
+ * {@code ordered=false, mode=both} form that ignores only the outermost array order. A trajectory is a sequence of
+ * states, not one JSON document: use {@link #tokenizeTrajectory(Iterable, TokenizeOptions)} so each state is walked
+ * independently.
+ * <p>
+ * With {@code numSuffixFrequency} a positive integer value also adds its bare key as a token, counted with the
+ * value as its frequency.
  */
 public class Tokenizer {
     private static final Gson gson = new Gson();
@@ -42,86 +43,23 @@ public class Tokenizer {
     private static final ThreadLocal<Walk> WALK = ThreadLocal.withInitial(Walk::new);
 
     /**
-     * Tokenizes a JSON string using the default configuration.
-     * Numeric atomic values are also counted under their base prefix when possible.
-     */
-    public static Map<String, Integer> tokenize(String json) {
-        return tokenize(json, "", false, "both", true, false, false, false, null, false);
-    }
-
-    /**
-     * Tokenizes a JSON string with optional token filtering.
-     * Numeric atomic values are also counted under their base prefix when possible.
-     */
-    public static Map<String, Integer> tokenize(String json, Set<String> filterSet, boolean whitelist) {
-        return tokenize(json, "", false, "both", true, false, false, false, filterSet, whitelist);
-    }
-
-    /**
-     * Tokenizes an arbitrary object using the default configuration.
-     * Numeric atomic values are also counted under their base prefix when possible.
+     * Tokenizes an arbitrary object using the default options.
      */
     public static Map<String, Integer> tokenize(Object obj) {
-        return tokenize(obj, "", true, "both", true, false, false, false, null, false);
+        return tokenize(obj, TokenizeOptions.DEFAULT);
     }
 
     /**
-     * Tokenizes an arbitrary object with optional token filtering.
-     * Numeric atomic values are also counted under their base prefix when possible.
+     * Tokenizes an arbitrary object with explicit options.
      */
-    public static Map<String, Integer> tokenize(Object obj, Set<String> filterSet, boolean whitelist) {
-        return tokenize(obj, "", true, "both", true, false, false, false, filterSet, whitelist);
-    }
-
-    public static Map<String, Integer> tokenize(AbstractGameState gs) {
-        AbstractGameStateContainer gsContainer = GameStateContainerFactory.createContainer(gs);
-        return Tokenizer.tokenize(gsContainer);
-    }
-
-    public static Map<String, Integer> tokenize(AbstractGameState gs, Set<String> filterSet, boolean whitelist) {
-        AbstractGameStateContainer gsContainer = GameStateContainerFactory.createContainer(gs);
-        return Tokenizer.tokenize(gsContainer, filterSet, whitelist);
+    public static Map<String, Integer> tokenize(Object obj, TokenizeOptions options) {
+        return tokenize(gson.toJsonTree(obj), options);
     }
 
     /**
-     * Tokenizes an arbitrary object with full control over prefixing, ordering, and filtering.
-     *
-     * @param obj the object to tokenize
-     * @param prefix prefix applied to generated tokens
-     * @param ordered whether ordered array positions should be included
-     * @param mode tokenization mode: both, ordered, unordered, or char
-     * @param numSuffixFrequency when true, numeric atomic values also contribute the base prefix token as a frequency
-     * @param filterPlayer whether to skip objects with player > 0
-     * @param binning whether to bin numeric x/y values
-     * @param pairXY whether to combine x/y into a single token
-     * @param filterSet whitelist or blacklist token set
-     * @param whitelist true for whitelist filtering, false for blacklist filtering
-     * @return token frequency map
+     * Tokenizes a JSON string with explicit options.
      */
-    public static Map<String, Integer> tokenize(Object obj, String prefix, boolean ordered,
-                                                String mode, boolean numSuffixFrequency, boolean filterPlayer, boolean binning, boolean pairXY,
-                                                Set<String> filterSet, boolean whitelist) {
-        JsonElement el = gson.toJsonTree(obj);
-        return tokenize(el, prefix, ordered, mode, numSuffixFrequency, filterPlayer, binning, pairXY, filterSet, whitelist);
-    }
-
-    /**
-     * Tokenizes an arbitrary object with the default full-option behavior.
-     */
-    public static Map<String, Integer> tokenize(Object obj, String prefix, boolean ordered,
-                                                String mode, boolean filterPlayer, boolean binning, boolean pairXY,
-                                                Set<String> filterSet, boolean whitelist) {
-        return tokenize(obj, prefix, ordered, mode, false, filterPlayer, binning, pairXY, filterSet, whitelist);
-    }
-
-    /**
-     * Tokenizes a JSON string with full control over prefixing, ordering, and filtering.
-     * See {@link #tokenize(JsonElement, String, boolean, String, boolean, boolean, boolean, boolean, Set, boolean)}
-     * for the tokenization behavior.
-     */
-    public static Map<String, Integer> tokenize(String json, String prefix, boolean ordered,
-                                                String mode, boolean numSuffixFrequency, boolean filterPlayer, boolean binning, boolean pairXY,
-                                                Set<String> filterSet, boolean whitelist) {
+    public static Map<String, Integer> tokenize(String json, TokenizeOptions options) {
         JsonElement root;
         try {
             root = JsonParser.parseString(json);
@@ -129,83 +67,112 @@ public class Tokenizer {
             // treat as primitive string if not valid JSON
             root = new JsonPrimitive(json);
         }
-        return tokenize(root, prefix, ordered, mode, numSuffixFrequency, filterPlayer, binning, pairXY, filterSet, whitelist);
+        return tokenize(root, options);
     }
 
     /**
-     * Tokenizes a JSON string using the default full-option behavior.
+     * Tokenizes a game state using the default in-game options.
      */
-    public static Map<String, Integer> tokenize(String json, String prefix, boolean ordered,
-                                                String mode, boolean filterPlayer, boolean binning, boolean pairXY,
-                                                Set<String> filterSet, boolean whitelist) {
-        return tokenize(json, prefix, ordered, mode, true, filterPlayer, binning, pairXY, filterSet, whitelist);
+    public static Map<String, Integer> tokenize(AbstractGameState gs) {
+        return tokenize(gs, TokenizeOptions.DEFAULT);
     }
 
     /**
-     * Tokenizes a JSON element into a token frequency map.
-     *
-     * <p>Arrays can be tokenized with ordered and/or unordered prefixes, objects are walked
-     * recursively, and atomic numeric values can optionally contribute their base prefix as a
-     * frequency count when {@code numSuffixFrequency} is enabled.</p>
-     *
-     * @param collection the JSON element to tokenize
-     * @param prefix prefix applied to generated tokens
-     * @param ordered whether ordered array positions should be included (e.g., set this to {@code false} when tokenizing a list of JSON objects to ignore their ordering)
-     * @param mode tokenization mode: {@code both}, {@code ordered}, {@code unordered}, or {@code char}
-     * @param numSuffixFrequency when true, numeric atomic values also add the base prefix token using the numeric value as its count
-     * @param filterPlayer whether to skip objects with {@code player > 0}
-     * @param binning whether to bin numeric {@code x}/{@code y} values
-     * @param pairXY whether to combine {@code x}/{@code y} into a single token
-     * @param filterSet whitelist or blacklist token set
-     * @param whitelist true for whitelist filtering, false for blacklist filtering
-     * @return token frequency map
+     * Tokenizes a game state with explicit options.
      */
-    public static Map<String, Integer> tokenize(JsonElement collection, String prefix, boolean ordered,
-                                                String mode, boolean numSuffixFrequency, boolean filterPlayer, boolean binning, boolean pairXY,
-                                                Set<String> filterSet, boolean whitelist) {
-        if ("char".equals(mode)) {
-            throw new NotImplementedException("Tokenize mode 'char' is not supported");
-        }
+    public static Map<String, Integer> tokenize(AbstractGameState gs, TokenizeOptions options) {
+        AbstractGameStateContainer container = GameStateContainerFactory.createContainer(gs);
+        return tokenize(container, options);
+    }
+
+    /**
+     * Tokenizes a JSON element with explicit options.
+     */
+    public static Map<String, Integer> tokenize(JsonElement collection, TokenizeOptions options) {
         TokenDictionary dict = new TokenDictionary();
-        dict.setFilter(filterSet, whitelist);
+        dict.setFilter(options.filterSet(), options.whitelist());
         TokenBag bag = new TokenBag(dict);
-        tokenizeInto(collection, bag, prefix, ordered, mode, numSuffixFrequency, filterPlayer, binning, pairXY);
+        tokenizeInto(collection, bag, perStateOptions(options));
         return bag;
+    }
+
+    private static TokenizeOptions perStateOptions(TokenizeOptions options) {
+        return new TokenizeOptions(options.prefix(), options.arrayTokens(), options.numSuffixFrequency(),
+                options.filterPlayer(), options.binning(), options.pairXY(), Set.of(), false);
     }
 
     // ------------------------------------------------------------------ fast entry points
 
     /**
-     * Adds the tokens of a game state to {@code bag}, using the heuristic defaults: ordered array positions, both
-     * ordered and unordered tokens, numeric frequency tokens, and whatever filter the bag's dictionary carries.
+     * Adds the tokens of a game state to {@code bag}, using the default in-game options.
      */
     public static void tokenizeInto(AbstractGameState gs, TokenBag bag) {
+        tokenizeInto(gs, bag, TokenizeOptions.DEFAULT);
+    }
+
+    /**
+     * Adds the tokens of a game state to {@code bag} with explicit options.
+     */
+    public static void tokenizeInto(AbstractGameState gs, TokenBag bag, TokenizeOptions options) {
         AbstractGameStateContainer container = GameStateContainerFactory.createContainer(gs);
-        tokenizeInto(container, bag, "", true, "both", true, false, false, false);
+        tokenizeInto(container, bag, options);
     }
 
-    /** Adds the tokens of {@code obj} to {@code bag}; same options as the public {@code tokenize} overloads. */
-    public static void tokenizeInto(Object obj, TokenBag bag, String prefix, boolean ordered,
-                                    String mode, boolean numSuffixFrequency, boolean filterPlayer, boolean binning,
-                                    boolean pairXY) {
-        JsonElement el = gson.toJsonTree(obj);
-        tokenizeInto(el, bag, prefix, ordered, mode, numSuffixFrequency, filterPlayer, binning, pairXY);
+    /**
+     * Adds the tokens of an object to {@code bag} with explicit options.
+     */
+    public static void tokenizeInto(Object obj, TokenBag bag, TokenizeOptions options) {
+        tokenizeInto(gson.toJsonTree(obj), bag, options);
     }
 
-    /** Adds the tokens of a JSON element to {@code bag}. */
-    public static void tokenizeInto(JsonElement el, TokenBag bag, String prefix, boolean ordered, String mode,
-                                    boolean numSuffixFrequency, boolean filterPlayer, boolean binning, boolean pairXY) {
-        if ("char".equals(mode)) {
-            throw new NotImplementedException("Tokenize mode 'char' is not supported");
+    /**
+     * Adds the tokens of a JSON element to {@code bag} with explicit options.
+     * The bag's dictionary owns the token filter; a non-empty {@code options.filterSet()} is rejected rather than
+     * silently ignored.
+     */
+    public static void tokenizeInto(JsonElement el, TokenBag bag, TokenizeOptions options) {
+        TokenizeOptions opts = Objects.requireNonNull(options, "options");
+        if (!opts.filterSet().isEmpty()) {
+            throw new IllegalArgumentException("tokenizeInto uses the bag's dictionary filter; pass an empty filterSet");
         }
         if (el == null || el instanceof JsonNull) return;
         Walk walk = WALK.get();
-        walk.start(bag, numSuffixFrequency, filterPlayer, binning, pairXY, mode);
+        walk.start(bag, opts);
         walk.len = 0;
         walk.hash = 0xcbf29ce484222325L;
         walk.hashAt[0] = walk.hash;
-        walk.append(prefix);
-        walk.tokenize(el, walk.len, ordered);
+        walk.append(opts.prefix());
+        walk.tokenize(el, walk.len, opts.arrayTokens() == TokenizeOptions.ArrayTokens.OUTER_UNINDEXED);
+    }
+
+    /**
+     * Tokenizes a sequence of states as a trajectory. The outer sequence has no token representation; each
+     * state is tokenized independently with the supplied options. This is the entry point for a JSONL reader:
+     * pass one line's state at a time, with {@link TokenizeOptions.ArrayTokens#BOTH}.
+     * <p>
+     * The filter on {@code options} is applied once to the trajectory's dictionary; per-state calls use the
+     * dictionary filter and therefore pass an empty filter set.
+     */
+    public static Map<String, Integer> tokenizeTrajectory(Iterable<JsonElement> states, TokenizeOptions options) {
+        TokenDictionary dict = new TokenDictionary();
+        dict.setFilter(options.filterSet(), options.whitelist());
+        TokenBag bag = new TokenBag(dict);
+        TokenizeOptions perState = perStateOptions(options);
+        for (JsonElement state : states) {
+            tokenizeInto(state, bag, perState);
+        }
+        return bag;
+    }
+
+    /**
+     * Adds a sequence of states to {@code bag}. The outer sequence has no token representation; each state
+     * is tokenized independently. The bag's dictionary owns the token filter; a non-empty
+     * {@code options.filterSet()} is rejected rather than silently ignored.
+     */
+    public static void tokenizeTrajectoryInto(Iterable<JsonElement> states, TokenBag bag, TokenizeOptions options) {
+        for (JsonElement state : states) {
+            tokenizeInto(state, bag, options);
+        }
     }
 
     // ------------------------------------------------------------------ walker
@@ -226,20 +193,17 @@ public class Tokenizer {
         boolean filterPlayer;
         boolean binning;
         boolean pairXY;
-        boolean modeOrdered;
-        boolean modeUnordered;
+        TokenizeOptions.ArrayTokens arrayTokens;
         boolean prune;
 
-        void start(TokenBag bag, boolean numSuffixFrequency, boolean filterPlayer, boolean binning, boolean pairXY,
-                   String mode) {
+        void start(TokenBag bag, TokenizeOptions options) {
             this.bag = bag;
             this.dict = bag.dictionary();
-            this.numSuffixFrequency = numSuffixFrequency;
-            this.filterPlayer = filterPlayer;
-            this.binning = binning;
-            this.pairXY = pairXY;
-            this.modeOrdered = "ordered".equals(mode);
-            this.modeUnordered = "unordered".equals(mode);
+            this.numSuffixFrequency = options.numSuffixFrequency();
+            this.filterPlayer = options.filterPlayer();
+            this.binning = options.binning();
+            this.pairXY = options.pairXY();
+            this.arrayTokens = options.arrayTokens();
             this.prune = dict.pruning();
         }
 
@@ -263,25 +227,26 @@ public class Tokenizer {
             hash = hashAt[prefixLen];
         }
 
-        void tokenize(JsonElement el, int prefixLen, boolean ordered) {
+        void tokenize(JsonElement el, int prefixLen, boolean outer) {
             seek(prefixLen);
             if (el == null || el.isJsonNull()) {
                 emitValue(prefixLen);
                 return;
             }
             if (el.isJsonArray()) {
-                tokenizeArray(el.getAsJsonArray(), prefixLen, ordered);
+                tokenizeArray(el.getAsJsonArray(), prefixLen, outer);
             } else if (el.isJsonObject()) {
-                tokenizeObject(el.getAsJsonObject(), prefixLen, ordered);
+                tokenizeObject(el.getAsJsonObject(), prefixLen, outer);
             } else {
                 emitPrimitiveValue(prefixLen, el.getAsJsonPrimitive());
             }
         }
 
-        private void tokenizeArray(JsonArray arr, int prefixLen, boolean ordered) {
+        private void tokenizeArray(JsonArray arr, int prefixLen, boolean outer) {
             int n = arr.size();
-            boolean emitOrdered = ordered && !modeUnordered;
-            boolean emitUnordered = !modeOrdered || !ordered;
+            boolean outerUnindexed = arrayTokens == TokenizeOptions.ArrayTokens.OUTER_UNINDEXED && outer;
+            boolean emitOrdered = !outerUnindexed && arrayTokens != TokenizeOptions.ArrayTokens.UNINDEXED;
+            boolean emitUnordered = arrayTokens != TokenizeOptions.ArrayTokens.INDEXED;
             // The unordered emission depends only on the array's own path, so it is tested once for the whole array
             // instead of once per element.
             boolean unorderedLive = emitUnordered && live(prefixLen);
@@ -313,17 +278,17 @@ public class Tokenizer {
                         append('[');
                         appendInt(i);
                         append(']');
-                        if (live(len)) tokenize(item, len, ordered);
+                        if (live(len)) tokenize(item, len, false);
                     }
                     if (unorderedLive) {
-                        tokenize(item, prefixLen, !modeUnordered);
+                        tokenize(item, prefixLen, false);
                     }
                 }
             }
             seek(prefixLen);
         }
 
-        private void tokenizeObject(JsonObject obj, int prefixLen, boolean ordered) {
+        private void tokenizeObject(JsonObject obj, int prefixLen, boolean outer) {
             if (filterPlayer && obj.has("player")) {
                 JsonElement p = obj.get("player");
                 if (p.isJsonPrimitive() && p.getAsInt() > 0) {
@@ -361,7 +326,7 @@ public class Tokenizer {
                         if (numSuffixFrequency && frequency > 0) bag.add(dict.idOf(buf, keyLen, hashAt[keyLen]), frequency);
                     }
                 } else {
-                    if (live(keyLen)) tokenize(value, keyLen, ordered);
+                    if (live(keyLen)) tokenize(value, keyLen, outer);
                 }
             }
             if (pairXY && pairX >= 0) {

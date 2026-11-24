@@ -28,6 +28,17 @@ public final class JSONBagBench {
 
     static final String ROOT = "Experiments/valueFuncTest2";
 
+    private static final TokenizeOptions BOTH =
+            new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, Set.of(), false);
+
+    private static TokenizeOptions options(Set<String> filter, boolean whitelist) {
+        return new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, filter, whitelist);
+    }
+
+    private static Map<String, Integer> tokenize(AbstractGameState gs, TokenizeOptions options) {
+        return Tokenizer.tokenize(gs, options);
+    }
+
     static final class Config {
         final GameType game;
         final int nPlayers;
@@ -116,8 +127,9 @@ public final class JSONBagBench {
             TokenBag scratch = new TokenBag(((TokenBag) historyBag).dictionary());
 
             Set<String> empty = Collections.emptySet();
+            TokenizeOptions emptyOptions = options(empty, true);
             double tokUs = microsPerOp(10, 21, () -> {
-                for (AbstractGameState gs : states) Tokenizer.tokenize(gs, empty, true);
+                for (AbstractGameState gs : states) tokenize(gs, emptyOptions);
             }, states.size());
 
             double intoUs = microsPerOp(10, 21, () -> {
@@ -150,8 +162,9 @@ public final class JSONBagBench {
             heuristic.resetCurrentBag(states.get(0));
             for (int i = 1; i < Math.min(30, states.size()); i++) heuristic.updateJSONBag(states.get(i));
             Set<String> empty = Collections.emptySet();
+            TokenizeOptions emptyOptions = options(empty, true);
             double tokUs = microsPerOp(10, 21, () -> {
-                for (AbstractGameState gs : states) Tokenizer.tokenize(gs, empty, true);
+                for (AbstractGameState gs : states) tokenize(gs, emptyOptions);
             }, states.size());
             double evalUs = microsPerOp(10, 21, () -> {
                 for (AbstractGameState gs : states) heuristic.evaluateState(gs, 0);
@@ -177,8 +190,9 @@ public final class JSONBagBench {
             heuristic.setFilterSet(topFeatures);
             heuristic.resetCurrentBag(states.get(0));
             for (int i = 1; i < Math.min(30, states.size()); i++) heuristic.updateJSONBag(states.get(i));
+            TokenizeOptions filteredOptions = options(topFeatures, true);
             double tokUs = microsPerOp(10, 21, () -> {
-                for (AbstractGameState gs : states) Tokenizer.tokenize(gs, topFeatures, true);
+                for (AbstractGameState gs : states) tokenize(gs, filteredOptions);
             }, states.size());
             double evalUs = microsPerOp(10, 21, () -> {
                 for (AbstractGameState gs : states) heuristic.evaluateState(gs, 0);
@@ -372,7 +386,7 @@ public final class JSONBagBench {
             double walkUs = measure(phase, "walk", 5, 9, () -> {
                 for (com.google.gson.JsonElement tree : trees) {
                     scratch.clear();
-                    Tokenizer.tokenizeInto(tree, scratch, "", true, "both", true, false, false, false);
+                    Tokenizer.tokenizeInto(tree, scratch, BOTH);
                 }
             }, states.size());
             double tokUs = measure(phase, "tok", 5, 9, () -> {
@@ -489,7 +503,8 @@ public final class JSONBagBench {
                     bag.startRecording();
                     Tokenizer.tokenizeInto(core.AbstractGameStateContainer.class.cast(
                             players.jsonBagPlayers.GameStateContainerFactory.createContainer(gs)), bag,
-                            "", true, "both", false, false, false, false);
+                            new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, false, false, false, false,
+                                    Set.of(), false));
                     bag.rollback();
                 }
             }, states.size());
@@ -597,7 +612,7 @@ public final class JSONBagBench {
                 case "walk" -> () -> {
                     for (com.google.gson.JsonElement tree : trees) {
                         bag.startRecording();
-                        Tokenizer.tokenizeInto(tree, bag, "", true, "both", true, false, false, false);
+                        Tokenizer.tokenizeInto(tree, bag, BOTH);
                         bag.rollback();
                     }
                 };
@@ -651,12 +666,13 @@ public final class JSONBagBench {
             }
             List<AbstractGameState> states = corpus(cfg, 40, 11L, 22L, 33L, 44L);
             if (states.isEmpty()) continue;
+            TokenizeOptions whitelistOptions = options(whitelist, true);
             long emits = 0, accept = 0, rejLive = 0, rejDead = 0, mismatched = 0;
             for (AbstractGameState gs : states) {
                 Map<String, Integer> all = Tokenizer.tokenize(gs);          // no filter: every emission is counted
                 Map<String, Integer> expected = new HashMap<>(all);
                 expected.keySet().retainAll(whitelist);
-                Map<String, Integer> filtered = new HashMap<>(Tokenizer.tokenize(gs, whitelist, true));
+                Map<String, Integer> filtered = new HashMap<>(tokenize(gs, whitelistOptions));
                 if (!expected.equals(filtered)) mismatched++;
                 for (Map.Entry<String, Integer> e : all.entrySet()) {
                     String token = e.getKey();
@@ -826,7 +842,7 @@ public final class JSONBagBench {
             double walkUs = microsPerOp(3, 5, () -> {
                 for (com.google.gson.JsonElement tree : trees) {
                     bag.clear();
-                    Tokenizer.tokenizeInto(tree, bag, "", true, "both", true, false, false, false);
+                    Tokenizer.tokenizeInto(tree, bag, BOTH);
                 }
             }, trees.size());
             long emissions = 0;

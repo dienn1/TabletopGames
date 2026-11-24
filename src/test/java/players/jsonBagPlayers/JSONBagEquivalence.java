@@ -61,27 +61,37 @@ public final class JSONBagEquivalence {
     private static List<Combo> combos() {
         return List.of(
                 new Combo("default-object", (gs, f) -> Tokenizer.tokenize(gs)),
-                new Combo("whitelist", (gs, f) -> Tokenizer.tokenize(gs, f, true)),
-                new Combo("blacklist", (gs, f) -> Tokenizer.tokenize(gs, f, false)),
+                new Combo("whitelist", (gs, f) -> Tokenizer.tokenize(gs,
+                        new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, f, true))),
+                new Combo("blacklist", (gs, f) -> Tokenizer.tokenize(gs,
+                        new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, f, false))),
                 new Combo("unordered", (gs, f) -> Tokenizer.tokenize(
-                        GameStateContainerFactory.createContainer(gs), "", false, "both", true, false, false, false, null, false)),
+                        GameStateContainerFactory.createContainer(gs),
+                        new TokenizeOptions("", TokenizeOptions.ArrayTokens.OUTER_UNINDEXED, true, false, false, false, null, false))),
                 new Combo("ordered-only", (gs, f) -> Tokenizer.tokenize(
-                        GameStateContainerFactory.createContainer(gs), "", true, "ordered", true, false, false, false, null, false)),
+                        GameStateContainerFactory.createContainer(gs),
+                        new TokenizeOptions("", TokenizeOptions.ArrayTokens.INDEXED, true, false, false, false, null, false))),
                 new Combo("unordered-only", (gs, f) -> Tokenizer.tokenize(
-                        GameStateContainerFactory.createContainer(gs), "", false, "unordered", true, false, false, false, null, false)),
+                        GameStateContainerFactory.createContainer(gs),
+                        new TokenizeOptions("", TokenizeOptions.ArrayTokens.UNINDEXED, true, false, false, false, null, false))),
                 new Combo("no-numfreq", (gs, f) -> Tokenizer.tokenize(
-                        GameStateContainerFactory.createContainer(gs), "", true, "both", false, false, false, false, null, false)),
+                        GameStateContainerFactory.createContainer(gs),
+                        new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, false, false, false, false, null, false))),
                 new Combo("player-filter", (gs, f) -> Tokenizer.tokenize(
-                        GameStateContainerFactory.createContainer(gs), "", true, "both", true, true, false, false, null, false)),
+                        GameStateContainerFactory.createContainer(gs),
+                        new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, true, false, false, null, false))),
                 new Combo("binning", (gs, f) -> Tokenizer.tokenize(
-                        GameStateContainerFactory.createContainer(gs), "", true, "both", true, false, true, false, null, false)),
+                        GameStateContainerFactory.createContainer(gs),
+                        new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, true, false, null, false))),
                 new Combo("pairXY", (gs, f) -> Tokenizer.tokenize(
-                        GameStateContainerFactory.createContainer(gs), "", true, "both", true, false, false, true, null, false)),
+                        GameStateContainerFactory.createContainer(gs),
+                        new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, true, null, false))),
                 new Combo("prefix", (gs, f) -> Tokenizer.tokenize(
-                        GameStateContainerFactory.createContainer(gs), "root", true, "both", true, false, false, false, null, false)),
+                        GameStateContainerFactory.createContainer(gs),
+                        new TokenizeOptions("root", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, null, false))),
                 new Combo("string-roundtrip", (gs, f) -> Tokenizer.tokenize(
                         new com.google.gson.Gson().toJson(GameStateContainerFactory.createContainer(gs)),
-                        "", true, "both", true, false, false, false, null, false)));
+                        new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, null, false))));
     }
 
     private static void fingerprint(JSONBagBench.Config cfg, List<Map<String, Integer>> prototypes, int maxStates,

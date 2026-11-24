@@ -130,7 +130,7 @@ The keys carry the path to the value. From real states:
 .currentCard.unoCardType.Skip                    -> 1
 ```
 
-With `mode=both`, each atomic value is emitted twice, once with array indices and once without, so expect roughly two tokens per value. For scale, a fresh 2-player game gives 133 tokens for CantStop, 384 for Dominion and 945 for Uno.
+With `ArrayTokens.BOTH` (the default), each atomic value is emitted twice, once with array indices and once without, so expect roughly two tokens per value. For scale, a fresh 2-player game gives 133 tokens for CantStop, 384 for Dominion and 945 for Uno.
 
 Check that you see the entities you meant to include, that the counts are stable across two runs of the same game, and that noisy fields stay out. Key names come from the game's own state, so two games with different names produce different bags even when the positions are equivalent.
 
@@ -219,24 +219,32 @@ A prototype is a bag of tokens produced by one player's trajectories. `Tokenizer
 if (gs.getNPlayers() != prototypes.size()) throw new RuntimeException("PLAYER COUNT AND PROTOTYPE COUNT MISMATCHED: ...");
 ```
 
-A filter list is applied as a whitelist by the heuristic: `Tokenizer.tokenize(gs, filterSet, true)`. An empty list means no filtering. `Tokenizer.loadStringList(path)` reads a JSON array of token strings, which is the format `features-top500.json` uses in the experiment folders.
+A filter list is applied as a whitelist by the heuristic: `Tokenizer.tokenize(gs, new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, filterSet, true))`. An empty list means no filtering. `Tokenizer.loadStringList(path)` reads a JSON array of token strings, which is the format `features-top500.json` uses in the experiment folders.
 
 ## Tokeniser options
 
-The full signature is `Tokenizer.tokenize(obj, prefix, ordered, mode, numSuffixFrequency, filterPlayer, binning, pairXY, filterSet, whitelist)`.
+`TokenizeOptions` replaces the old, overlapping `ordered` and `mode` arguments. It is a record; the array behaviour is the nested enum `TokenizeOptions.ArrayTokens`.
 
 | Parameter | Effect |
 |---|---|
 | `prefix` | Prepended to every token produced for this node. |
-| `ordered` | Include array positions (`[0].`, `[1].`). Turn it off when the order of a list carries no meaning. |
-| `mode` | `both` emits ordered and unordered tokens, `ordered` and `unordered` narrow that, `char` throws `NotImplementedException`. |
+| `arrayTokens` | `BOTH` (default), `INDEXED`, `UNINDEXED` or `OUTER_UNINDEXED`; see below. |
 | `numSuffixFrequency` | For a positive integer value, add the key with that integer as its count, so `"gold": 30` contributes `gold` 30 times. Integers only; decimals are ignored. |
 | `filterPlayer` | Skip any object with a `player` field greater than 0. Useful when only the acting player's view matters. |
 | `binning` | Bucket `x` and `y` values into multiples of 2. |
 | `pairXY` | Combine `x` and `y` into one token (`.x.3.y.5`) instead of two. |
-| `filterSet`, `whitelist` | Keep only the listed tokens, or drop them. |
+| `filterSet`, `whitelist` | Keep only the listed tokens, or drop them. Applied by `tokenize`; `tokenizeInto` and the trajectory `Into` helper reject a non-empty filter set and use the bag dictionary's own filter instead. |
 
-The convenience overloads use `mode=both`, `numSuffixFrequency=true`, no binning, no pairing and no filter. They differ in one respect: `tokenize(Object)` and `tokenize(AbstractGameState)` pass `ordered=true`, which is the path the heuristic and the player take, while `tokenize(String json)` passes `ordered=false` and so emits only the unindexed form at the top level.
+| `ArrayTokens` | Token emitted for an array element |
+|---|---|
+| `BOTH` | Both `.xs[0].7` and `.xs.7`, at every array level. |
+| `INDEXED` | Only `.xs[0].7`. |
+| `UNINDEXED` | Only `.xs.7`, including nested arrays. |
+| `OUTER_UNINDEXED` | Omit indices at the outermost array level, then behave as `BOTH` below it. This is the legacy `ordered=false, mode=both` behaviour, useful when the outer list order carries no meaning. |
+
+`TokenizeOptions.DEFAULT` is `BOTH`, numeric frequency on, no player filter, no binning or pairing and no filter. `tokenize(Object)` and `tokenize(AbstractGameState)` use it; `tokenize(String, TokenizeOptions)` requires explicit options so a string's array behaviour is never inferred. For migration, the removed `tokenize(String)` and `tokenize(String, Set, boolean)` used `OUTER_UNINDEXED`, while the removed `tokenize(Object, Set, boolean)` and `tokenize(AbstractGameState, Set, boolean)` used `BOTH`.
+
+A trajectory is a sequence of states, not one JSON document. `Tokenizer.tokenizeTrajectory(Iterable<JsonElement>, options)` (and `tokenizeTrajectoryInto`) walks each state independently and gives the outer sequence no token representation. For a JSONL file, parse each line and pass its `state` object with `BOTH`; do not pass the whole file to `tokenize(String, ...)`. For a JSON array of states passed to `tokenize(String, ...)`, `OUTER_UNINDEXED` drops only the outer list indices; with `tokenizeTrajectory`/`Into`, the mode applies to each state's own top-level arrays because the sequence itself is never tokenised, so use `BOTH` unless that per-state behaviour is intended.
 
 ## Running the experiments
 
@@ -327,7 +335,7 @@ plays JSON-Bag OSLA against OSLA): Dominion with `n=10` went from 65.2 s to 25.8
 to 9.0 s, CantStop with `n=2` from 2.7 s to 1.8 s. Those ratios are smaller than the per-call ones because the
 driver's own setup and the unchanged OSLA side are inside the total.
 
-Per-call cost, best of 21 passes over 220 states (`JSONBagBench legacy`, which uses only API both builds expose):
+Per-call cost, best of 21 passes over 220 states (`JSONBagBench legacy`, which uses the retained no-filter entry points and a fixed `BOTH` configuration):
 
 | Game | tokenise before | tokenise after | `evaluateState` before | `evaluateState` after | speed-up |
 |---|---|---|---|---|---|
@@ -404,8 +412,7 @@ python .artifacts/jsonbag/compare.py .artifacts/jsonbag/equiv-old .artifacts/jso
 from the build that predates the rewrite. It needs no prototype folders, so it runs anywhere, and it fails on any
 change to what a token is.
 
-Whitelist pruning has its own invariant, checked two ways. `JSONBagBench wlstats` compares
-`tokenize(gs, whitelist, true)` with the unfiltered bag restricted to the whitelist over 40 states per game and reports
+Whitelist pruning has its own invariant, checked two ways. `JSONBagBench wlstats` compares a `BOTH` bag with the whitelist applied against the unfiltered bag restricted to the whitelist over 40 states per game and reports
 `bag-mismatched-states`; it also splits the emissions into accepted, rejected under a live path and rejected under a
 dead path, which is the measurement that decides whether pruning is worth anything on a given game.
 `JSONBagTokenizerTest.whitelistFilteringEqualsTheUnfilteredBagRestrictedToTheWhitelist` asserts the same invariant on a

@@ -16,8 +16,8 @@ import static org.junit.Assert.assertTrue;
  * recurse, so a leaf is emitted once per {keep, drop} assignment over the array levels above it. Different
  * assignments can produce the same path, which is why the bag carries multiplicities rather than a set. This class
  * implements that rule directly (paths as strings, so it is obviously a model and not an optimisation) and asserts it
- * reproduces {@link Tokenizer#tokenize(String, String, boolean, String, boolean, boolean, boolean, boolean, Set,
- * boolean)} exactly on nested documents. Round 5's writer is a fast implementation of this model.
+ * reproduces {@link Tokenizer#tokenize(String, TokenizeOptions)} exactly on nested documents. Round 5's writer is a fast
+ * implementation of this model.
  */
 public class JSONBagCursorModelTest {
 
@@ -87,7 +87,8 @@ public class JSONBagCursorModelTest {
     }
 
     private static Map<String, Integer> walker(String json) {
-        return new TreeMap<>(Tokenizer.tokenize(json, "", true, "both", true, false, false, false, null, false));
+        return new TreeMap<>(Tokenizer.tokenize(json,
+                new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, true, false, false, false, Set.of(), false)));
     }
 
     @Test

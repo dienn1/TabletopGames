@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Prints a digest of the token map for a fixed set of JSON documents under a fixed set of tokeniser configurations.
@@ -38,19 +39,23 @@ public final class TokenizerGoldenDump {
 
     /** The configurations that reach different code paths in the tokeniser. */
     static final String[][] CONFIGS = {
-            {"ordered-both", "true", "both", "true"},
-            {"unordered-both", "false", "both", "true"},
-            {"ordered-only", "true", "ordered", "true"},
-            {"unordered-only", "false", "unordered", "true"},
-            {"ordered-noNumFreq", "true", "both", "false"},
-            {"unordered-noNumFreq", "false", "both", "false"},
+            {"ordered-both", "BOTH", "true"},
+            {"outer-unindexed-both", "OUTER_UNINDEXED", "true"},
+            {"ordered-only", "INDEXED", "true"},
+            {"unordered-only", "UNINDEXED", "true"},
+            {"ordered-noNumFreq", "BOTH", "false"},
+            {"outer-unindexed-noNumFreq", "OUTER_UNINDEXED", "false"},
     };
+
+    static TokenizeOptions options(String[] config) {
+        return new TokenizeOptions("", TokenizeOptions.ArrayTokens.valueOf(config[1]),
+                Boolean.parseBoolean(config[2]), false, false, false, Set.of(), false);
+    }
 
     public static void main(String[] args) throws Exception {
         for (int d = 0; d < DOCUMENTS.length; d++) {
             for (String[] cfg : CONFIGS) {
-                Map<String, Integer> tokens = Tokenizer.tokenize(DOCUMENTS[d], "", Boolean.parseBoolean(cfg[1]),
-                        cfg[2], Boolean.parseBoolean(cfg[3]), false, false, false, null, false);
+                Map<String, Integer> tokens = Tokenizer.tokenize(DOCUMENTS[d], options(cfg));
                 System.out.println("            \"" + digest(tokens) + "\",   // " + d + " " + cfg[0]);
             }
         }

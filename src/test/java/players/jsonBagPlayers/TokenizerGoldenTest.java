@@ -40,12 +40,12 @@ public class TokenizerGoldenTest {
 
 
     private static final String[][] CONFIGS = {
-            {"ordered-both", "true", "both", "true"},
-            {"unordered-both", "false", "both", "true"},
-            {"ordered-only", "true", "ordered", "true"},
-            {"unordered-only", "false", "unordered", "true"},
-            {"ordered-noNumFreq", "true", "both", "false"},
-            {"unordered-noNumFreq", "false", "both", "false"},
+            {"ordered-both", "BOTH", "true"},
+            {"outer-unindexed-both", "OUTER_UNINDEXED", "true"},
+            {"ordered-only", "INDEXED", "true"},
+            {"unordered-only", "UNINDEXED", "true"},
+            {"ordered-noNumFreq", "BOTH", "false"},
+            {"outer-unindexed-noNumFreq", "OUTER_UNINDEXED", "false"},
     };
 
 
@@ -142,8 +142,7 @@ public class TokenizerGoldenTest {
         int i = 0;
         for (String document : DOCUMENTS) {
             for (String[] config : CONFIGS) {
-                Map<String, Integer> tokens = Tokenizer.tokenize(document, "", Boolean.parseBoolean(config[1]),
-                        config[2], Boolean.parseBoolean(config[3]), false, false, false, null, false);
+                Map<String, Integer> tokens = Tokenizer.tokenize(document, TokenizerGoldenDump.options(config));
                 assertEquals(document + " under " + config[0], EXPECTED[i], TokenizerGoldenDump.digest(tokens));
                 i++;
             }
