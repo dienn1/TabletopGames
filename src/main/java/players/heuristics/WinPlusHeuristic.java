@@ -15,6 +15,10 @@ public class WinPlusHeuristic extends WinOnlyHeuristic implements IToJSON {
     }
     @Override
     public double evaluateState(AbstractGameState gs, int playerId) {
+        // MERGE-WATCH (upstream a8fafd458): upstream uses getGameScore() / scale here;
+        // this fork uses getHeuristicScore() / scale, which is pre-grading under the
+        // state-heuristic contract. Re-check the WIN_PLUS rules in
+        // mcts-tuning/references/experiment-rules.md when merging upstream.
         if (gs.isNotTerminalForPlayer(playerId))
             return Math.clamp(gs.getHeuristicScore(playerId) / scale, 0.05, 0.95);
 
