@@ -178,6 +178,21 @@ exception among the tree policies: it needs a non-null `MCGSStateKey` whatever h
 `prototypeDir` is required; `nPrototypes` defaults to 2, `fullPrototypes` to true, and an absent or empty
 `filterFile` keeps every token.
 
+### Hidden information
+
+Nothing in this pipeline handles hidden information, and that is deliberate rather than an omission. In `Information_Set`
+the game hands the player one redeterminised copy of the state per decision (`Game` calls `gameState.copy(activePlayer)`
+once, before the search starts). `MCTSPlayer` passes that copy to `JSONBagHeuristic.observe`, and every token in it,
+hidden components included, enters the running trajectory bag like any other token. Inside the search each iteration
+draws its own fresh determinisation from that observation (`state.copy(redeterminisationPlayer)`, `SingleTreeNode:435`),
+and those draws are never added to the running bag. The bag therefore holds the observation determinisation: the first
+one of the decision cycle, not the first search iteration's. On a perfect-information game the distinction disappears.
+
+The practical consequence is that a leaf value comes from a bag mixing the observation's hidden layout with the leaf
+state's own determinisation, so in an imperfect-information game the two are not conditioned on the same layout.
+Prototypes are built from full state snapshots under the same convention, so training and play agree on what a token
+is. Per-player-view prototypes, belief-conditioned bags and hidden-token masking are not implemented.
+
 **Path-faithful leaves (opt-in).** By default a leaf is valued from the observed trajectory plus the leaf state alone. Setting `"pathFaithful": true` in the heuristic descriptor instead values it over the observed trajectory plus every state the search simulated below the decision point, each counted once: the value then describes the line the search took, not just the position it ended at. The search hands each simulated state to the heuristic as it is produced, which is why this works for every tree policy, opponent tree policy, backup policy and determinisation mode with no JSON-Bag code in the search. The search code is the same either way, but the leaf value is not, so the tree it explores differs too.
 
 Path-faithful is off by default because it costs roughly twice as much per search visit (it tokenises every simulated state) and, across the six games measured, it was never better than the leaf-only value at equal wall-clock budget; at equal playout counts it was better in one game, worse in two and indistinguishable in three.
