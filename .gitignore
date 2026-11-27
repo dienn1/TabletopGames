@@ -73,4 +73,24 @@ agent_scripts/
 .env
 .env.example
 deploy.sh
-/JSONBagMCTSExperiments
+
+# JSON-Bag pipeline: track source, config and docs only; experiments stay local
+/JSONBagMCTSExperiments/*
+!/JSONBagMCTSExperiments/README.md
+!/JSONBagMCTSExperiments/configs/
+/JSONBagMCTSExperiments/configs/*
+!/JSONBagMCTSExperiments/configs/jsonbag-pipeline/
+!/JSONBagMCTSExperiments/configs/jsonbag-pipeline/**
+!/JSONBagMCTSExperiments/scripts/
+/JSONBagMCTSExperiments/scripts/*
+!/JSONBagMCTSExperiments/scripts/jsonbag_feature_selection/
+!/JSONBagMCTSExperiments/scripts/jsonbag_feature_selection/**
+/JSONBagMCTSExperiments/scripts/jsonbag_feature_selection/**/__pycache__/
+!/JSONBagMCTSExperiments/experiments/
+/JSONBagMCTSExperiments/experiments/*
+!/JSONBagMCTSExperiments/experiments/jsonbag-pipeline/
+/JSONBagMCTSExperiments/experiments/jsonbag-pipeline/*
+!/JSONBagMCTSExperiments/experiments/jsonbag-pipeline/README.md
+
+.venv-jsonbag/
+__pycache__/
