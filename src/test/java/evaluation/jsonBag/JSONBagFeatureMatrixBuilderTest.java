@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -811,7 +812,150 @@ public class JSONBagFeatureMatrixBuilderTest {
                 .filter(columns::contains).count();
     }
 
+    // ------------------------------------------------------------------ 4.4 tests
+
+    @Test
+    public void metaRecordsModeDimensionsCountsAndExclusions() throws IOException {
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "train", List.of("LOSE_GAME", "WIN_GAME"),
+                uniqueStates(6));
+        writeTrajectory("c-Connect4-s3-g0001", 3L, "train", List.of("DRAW_GAME", "DRAW_GAME"), 5);
+        writeTrajectory("c-Connect4-s4-g0001", 4L, "train", List.of("WIN_GAME", "WIN_GAME"), 5);
+        writeTrajectory("c-Connect4-s5-g0001", 5L, "validation", List.of("LOSE_GAME", "WIN_GAME"), 5);
+        writeTrajectory("c-Connect4-s6-g0001", 6L, "test", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeSplits();
+        writePrototypesCoveringAllTrajectories(2);
+
+        JSONBagFeatureMatrixBuilder.build(gameDir);
+
+        JsonObject fullMeta = readMeta(gameDir.resolve("features/full"));
+        JsonObject segMeta = readMeta(gameDir.resolve("features/seg4"));
+        MetaAssertions.assertMetaFields(fullMeta, GAME, 2, "full");
+        MetaAssertions.assertMetaFields(segMeta, GAME, 2, "seg4");
+
+        assertEquals(3, fullMeta.get("rows").getAsInt());
+        assertEquals(12, segMeta.get("rows").getAsInt());
+        assertEquals(readTokens(gameDir.resolve("features/full")).size(),
+                fullMeta.get("columns").getAsInt());
+        assertEquals(readMatrix(gameDir.resolve("features/full")).rows, fullMeta.get("rows").getAsInt());
+        assertEquals(readMatrix(gameDir.resolve("features/seg4")).rows, segMeta.get("rows").getAsInt());
+
+        JsonObject fullSplits = fullMeta.getAsJsonObject("splitCounts");
+        assertEquals(2, fullSplits.get("train").getAsInt());
+        assertEquals(1, fullSplits.get("validation").getAsInt());
+        JsonObject segSplits = segMeta.getAsJsonObject("splitCounts");
+        assertEquals(8, segSplits.get("train").getAsInt());
+        assertEquals(4, segSplits.get("validation").getAsInt());
+
+        JsonObject fullClasses = fullMeta.getAsJsonObject("classCounts");
+        assertEquals(1, fullClasses.get("0").getAsInt());
+        assertEquals(2, fullClasses.get("1").getAsInt());
+        JsonObject segClasses = segMeta.getAsJsonObject("classCounts");
+        assertEquals(4, segClasses.get("0").getAsInt());
+        assertEquals(8, segClasses.get("1").getAsInt());
+
+        for (JsonObject meta : List.of(fullMeta, segMeta)) {
+            JsonObject excluded = meta.getAsJsonObject("excluded");
+            assertEquals(1, excluded.get("draws").getAsInt());
+            assertEquals(1, excluded.get("multipleWinners").getAsInt());
+            assertEquals(1, excluded.get("test").getAsInt());
+            assertEquals(0, meta.get("prunedNotInPrototype").getAsInt());
+        }
+    }
+
+    @Test
+    public void metaHashesMatchTheWrittenFiles() throws IOException {
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "validation", List.of("LOSE_GAME", "WIN_GAME"),
+                uniqueStates(6));
+        writeSplits();
+        writePrototypesCoveringAllTrajectories(2);
+
+        JSONBagFeatureMatrixBuilder.build(gameDir);
+
+        for (String mode : List.of("full", "seg4")) {
+            Path dir = gameDir.resolve("features/" + mode);
+            JsonObject meta = readMeta(dir);
+            assertEquals(Set.of("format", "game", "nPlayers", "mode", "tokenizer", "rows", "columns",
+                            "splitCounts", "classCounts", "excluded", "prunedNotInPrototype", "outputs"),
+                    meta.keySet());
+            JsonObject outputs = meta.getAsJsonObject("outputs");
+            assertEquals(Set.of("matrixSha256", "tokensSha256", "rowsSha256"), outputs.keySet());
+            assertEquals(PipelineJson.sha256(dir.resolve("matrix.mtx")),
+                    outputs.get("matrixSha256").getAsString());
+            assertEquals(PipelineJson.sha256(dir.resolve("tokens.json")),
+                    outputs.get("tokensSha256").getAsString());
+            assertEquals(PipelineJson.sha256(dir.resolve("rows.jsonl")),
+                    outputs.get("rowsSha256").getAsString());
+        }
+    }
+
+    @Test
+    public void tokenizerOptionsAreTheHeaderOptions() throws IOException {
+        TokenizeOptions options = new TokenizeOptions("p", TokenizeOptions.ArrayTokens.INDEXED,
+                false, true, true, true, Set.of(), false);
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"),
+                uniqueStates(5), options);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "train", List.of("LOSE_GAME", "WIN_GAME"),
+                uniqueStates(6), options);
+        writeSplits();
+        writePrototypesCoveringAllTrajectories(2);
+
+        JSONBagFeatureMatrixBuilder.build(gameDir);
+
+        for (String mode : List.of("full", "seg4")) {
+            JsonObject tokenizer = readMeta(gameDir.resolve("features/" + mode)).getAsJsonObject("tokenizer");
+            assertEquals(Set.of("version", "options"), tokenizer.keySet());
+            assertEquals("1", tokenizer.get("version").getAsString());
+            assertEquals(TokenizeOptionsJson.toJson(options), tokenizer.getAsJsonObject("options"));
+        }
+    }
+
+    @Test
+    public void matrixBuilderIsDeterministicForSameInput() throws IOException {
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "validation", List.of("LOSE_GAME", "WIN_GAME"),
+                uniqueStates(6));
+        writeSplits();
+        writePrototypesCoveringAllTrajectories(2);
+
+        Path second = temporaryFolder.newFolder("second").toPath();
+        copyDirectory(gameDir, second);
+
+        JSONBagFeatureMatrixBuilder.build(gameDir);
+        JSONBagFeatureMatrixBuilder.build(second);
+
+        for (String mode : List.of("full", "seg4"))
+            for (String file : List.of("matrix.mtx", "tokens.json", "rows.jsonl", "matrix-meta.json"))
+                assertArrayEquals("different " + mode + "/" + file,
+                        Files.readAllBytes(gameDir.resolve("features/" + mode).resolve(file)),
+                        Files.readAllBytes(second.resolve("features/" + mode).resolve(file)));
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    private static void copyDirectory(Path source, Path target) throws IOException {
+        try (var paths = Files.walk(source)) {
+            for (Path path : (Iterable<Path>) paths::iterator) {
+                Path destination = target.resolve(source.relativize(path));
+                if (Files.isDirectory(path))
+                    Files.createDirectories(destination);
+                else
+                    Files.copy(path, destination, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+    }
+
+    private static final class MetaAssertions {
+        private static void assertMetaFields(JsonObject meta, String game, int nPlayers, String mode) {
+            assertEquals(JSONBagFeatureMatrixBuilder.META_FORMAT, meta.get("format").getAsString());
+            assertEquals(game, meta.get("game").getAsString());
+            assertEquals(nPlayers, meta.get("nPlayers").getAsInt());
+            assertEquals(mode, meta.get("mode").getAsString());
+            assertTrue(meta.getAsJsonObject("tokenizer").has("version"));
+            assertTrue(meta.getAsJsonObject("tokenizer").has("options"));
+        }
+    }
 
     private static JsonObject namedState(String name) {
         JsonObject state = new JsonObject();

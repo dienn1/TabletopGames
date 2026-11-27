@@ -272,6 +272,13 @@ public final class JSONBagFeatureMatrixBuilder {
         meta.add("excluded", excluded);
 
         meta.addProperty("prunedNotInPrototype", prunedNotInPrototype);
+
+        JsonObject outputs = new JsonObject();
+        outputs.addProperty("matrixSha256", PipelineJson.sha256(matrixDir.resolve("matrix.mtx")));
+        outputs.addProperty("tokensSha256", PipelineJson.sha256(matrixDir.resolve("tokens.json")));
+        outputs.addProperty("rowsSha256", PipelineJson.sha256(matrixDir.resolve("rows.jsonl")));
+        meta.add("outputs", outputs);
+
         PipelineJson.writeAtomic(matrixDir.resolve("matrix-meta.json"), meta);
     }
 
