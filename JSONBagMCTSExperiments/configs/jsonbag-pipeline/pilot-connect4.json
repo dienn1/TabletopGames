@@ -1,9 +1,0 @@
-{
-  "campaign": "pilot",
-  "game": "Connect4",
-  "nPlayers": 2,
-  "seeds": [101, 102, 103, 104, 105, 106, 107, 108, 109, 110],
-  "gamesPerSeed": 1,
-  "selectedVDescriptor": "json/players/random.json",
-  "outputRoot": "JSONBagMCTSExperiments/experiments/jsonbag-pipeline"
-}
