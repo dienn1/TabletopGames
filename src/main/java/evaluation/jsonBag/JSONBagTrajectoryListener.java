@@ -38,6 +38,11 @@ public class JSONBagTrajectoryListener implements IGameListener {
     private int stateCount;
     private int nextStep;
 
+    private JsonObject pendingTurnOver;
+    private String pendingKey;
+    private String lastTurnKey;
+    private int pendingStep;
+
     public JSONBagTrajectoryListener(TrajectoryContext context) {
         this.context = context;
     }
@@ -56,8 +61,19 @@ public class JSONBagTrajectoryListener implements IGameListener {
     public void onEvent(Event event) {
         if (event == null || event.state == null || event.type == null)
             return;
-        if (event.type == Event.GameEvent.ABOUT_TO_START)
+        if (event.type == Event.GameEvent.ABOUT_TO_START) {
             writeInitial(event.state);
+            return;
+        }
+        if (event.type == Event.GameEvent.TURN_OVER) {
+            onTurnOver(event.state, event.playerID);
+            return;
+        }
+        if (event.type == Event.GameEvent.GAME_OVER) {
+            writeTerminal(event.state);
+            return;
+        }
+        flushPending();
     }
 
     @Override
@@ -94,6 +110,66 @@ public class JSONBagTrajectoryListener implements IGameListener {
         writeRecord(stateRecord(state, 0, "ABOUT_TO_START", -1));
         stateCount = 1;
         nextStep = 1;
+    }
+
+    private void onTurnOver(AbstractGameState state, int player) {
+        if (writer == null)
+            throw new IllegalStateException("TURN_OVER before ABOUT_TO_START for " + context.trajectoryId());
+        String key = state.getRoundCounter() + ":" + state.getTurnCounter();
+        if (key.equals(pendingKey) || key.equals(lastTurnKey))
+            throw new IllegalStateException("duplicate TURN_OVER at " + key + " for " + context.trajectoryId());
+        if (pendingTurnOver != null)
+            flushPending();
+        pendingStep = nextStep++;
+        pendingTurnOver = stateRecord(state, pendingStep, "TURN_OVER", player);
+        pendingKey = key;
+    }
+
+    private void flushPending() {
+        if (pendingTurnOver == null)
+            return;
+        writeRecord(pendingTurnOver);
+        stateCount++;
+        lastTurnKey = pendingKey;
+        pendingTurnOver = null;
+        pendingKey = null;
+    }
+
+    private void writeTerminal(AbstractGameState state) {
+        if (writer == null)
+            throw new IllegalStateException("GAME_OVER before ABOUT_TO_START for " + context.trajectoryId());
+        flushPending();
+        writeRecord(stateRecord(state, nextStep++, "GAME_OVER", -1));
+        stateCount++;
+        writeFooter(state);
+        closeWriter();
+        movePartToFinal();
+    }
+
+    private void writeFooter(AbstractGameState state) {
+        JsonObject footer = new JsonObject();
+        footer.addProperty("record", "footer");
+        footer.addProperty("stateCount", stateCount);
+        footer.addProperty("ROUND_COUNT", state.getRoundCounter());
+
+        JsonArray results = new JsonArray();
+        JsonArray scores = new JsonArray();
+        for (int i = 0; i < state.getNPlayers(); i++) {
+            results.add(state.getPlayerResults()[i].name());
+            scores.add(state.getGameScore(i));
+        }
+        footer.add("results", results);
+        footer.add("scores", scores);
+        footer.addProperty("completedAt", PipelineJson.utcNow());
+        writeRecord(footer);
+    }
+
+    private void movePartToFinal() {
+        try {
+            Files.move(part, context.trajectoryFile());
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not move " + part + " to " + context.trajectoryFile(), e);
+        }
     }
 
     private JsonObject header(AbstractGameState state) {

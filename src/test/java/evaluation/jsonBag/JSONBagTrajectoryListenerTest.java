@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 
 import static org.junit.Assert.*;
 
@@ -206,5 +207,142 @@ public class JSONBagTrajectoryListenerTest {
         JSONBagTrajectoryListener listener = newListener(newOutputFile());
         listener.setGame(game);
         assertSame(game, listener.getGame());
+    }
+
+    @Test
+    public void buffersOneTurnOverUntilTheNextEvent() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = startedListener(game, trajectoryFile);
+        AbstractGameState state = game.getGameState();
+
+        listener.onEvent(Event.createEvent(Event.GameEvent.TURN_OVER, state, 0));
+        assertEquals("a TURN_OVER stays buffered until the next event",
+                2, records(partOf(trajectoryFile)).size());
+
+        listener.onEvent(Event.createEvent(Event.GameEvent.ACTION_TAKEN, state, 0));
+        List<JsonObject> all = records(partOf(trajectoryFile));
+        assertEquals(3, all.size());
+        JsonObject turnOver = all.get(2);
+        assertEquals("state", turnOver.get("record").getAsString());
+        assertEquals("TURN_OVER", turnOver.get("event").getAsString());
+        assertEquals(1, turnOver.get("step").getAsInt());
+        assertEquals(0, turnOver.get("player").getAsInt());
+    }
+
+    @Test
+    public void flushesPreviousTurnOverWhenAnotherArrives() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = startedListener(game, trajectoryFile);
+        game.addListener(listener);
+
+        game.oneAction();
+        game.oneAction();
+
+        List<JsonObject> turns = turnOverRecords(partOf(trajectoryFile));
+        assertEquals(2, turns.size());
+        assertNotEquals(turnOverKey(turns.get(0)), turnOverKey(turns.get(1)));
+    }
+
+    @Test
+    public void rejectsDuplicateRoundTurn() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = startedListener(game, trajectoryFile);
+        AbstractGameState state = game.getGameState();
+        listener.onEvent(Event.createEvent(Event.GameEvent.TURN_OVER, state, 0));
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> listener.onEvent(Event.createEvent(Event.GameEvent.TURN_OVER, state, 1)));
+        assertTrue(e.getMessage(), e.getMessage().contains("duplicate"));
+        assertFalse(Files.exists(trajectoryFile));
+    }
+
+    @Test
+    public void doesNotDuplicateStatePerPlayer() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = startedListener(game, trajectoryFile);
+        game.addListener(listener);
+
+        game.oneAction();
+        game.oneAction();
+
+        List<JsonObject> turns = turnOverRecords(partOf(trajectoryFile));
+        assertEquals("exactly one TURN_OVER record per completed turn", 2, turns.size());
+        assertEquals(0, turns.get(0).get("player").getAsInt());
+        assertEquals(1, turns.get(1).get("player").getAsInt());
+    }
+
+    @Test
+    public void writesARealGameToCompletion() throws IOException {
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = newListener(trajectoryFile);
+
+        Game.runOne(GameType.Connect4, null,
+                List.of(new RandomPlayer(new Random(3)), new RandomPlayer(new Random(4))),
+                42L, false, List.of(listener), null, 0);
+
+        assertFalse("the .part must be moved away", Files.exists(partOf(trajectoryFile)));
+        assertTrue(Files.exists(trajectoryFile));
+
+        List<JsonObject> states = stateRecords(trajectoryFile);
+        assertTrue(states.size() >= 2);
+        JsonObject terminal = states.get(states.size() - 1);
+        assertEquals("GAME_OVER", terminal.get("event").getAsString());
+        assertEquals(-1, terminal.get("player").getAsInt());
+        assertEquals(states.size() - 1, terminal.get("step").getAsInt());
+
+        Set<String> keys = new java.util.HashSet<>();
+        int gameOverCount = 0;
+        for (int i = 0; i < states.size(); i++) {
+            JsonObject record = states.get(i);
+            assertEquals("steps must be 0,1,2,...", i, record.get("step").getAsInt());
+            if ("GAME_OVER".equals(record.get("event").getAsString()))
+                gameOverCount++;
+            if ("TURN_OVER".equals(record.get("event").getAsString()))
+                assertTrue("duplicate round/turn key " + turnOverKey(record), keys.add(turnOverKey(record)));
+        }
+        assertEquals(1, gameOverCount);
+
+        List<JsonObject> all = records(trajectoryFile);
+        JsonObject footer = all.get(all.size() - 1);
+        assertEquals("footer", footer.get("record").getAsString());
+        assertEquals(states.size(), footer.get("stateCount").getAsInt());
+    }
+
+    @Test
+    public void finishedFileRoundTripsThroughTrajectoryJsonlReader() throws IOException {
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = newListener(trajectoryFile);
+        Game.runOne(GameType.Connect4, null,
+                List.of(new RandomPlayer(new Random(5)), new RandomPlayer(new Random(6))),
+                42L, false, List.of(listener), null, 0);
+
+        TrajectoryJsonlReader.Trajectory trajectory = TrajectoryJsonlReader.read(trajectoryFile);
+        assertEquals(TRAJECTORY_ID, trajectory.header().trajectoryId());
+        assertEquals(CAMPAIGN, trajectory.header().campaign());
+        assertEquals(GAME, trajectory.header().game());
+        assertEquals(42L, trajectory.header().seed());
+        assertEquals(2, trajectory.header().nPlayers());
+        assertEquals("ABOUT_TO_START", trajectory.states().get(0).event());
+        assertEquals("GAME_OVER", trajectory.states().get(trajectory.states().size() - 1).event());
+        assertEquals(trajectory.states().size(), trajectory.footer().stateCount());
+        assertEquals(2, trajectory.footer().results().size());
+        assertEquals(2, trajectory.footer().scores().size());
+    }
+
+    private static List<JsonObject> turnOverRecords(Path path) {
+        List<JsonObject> result = new ArrayList<>();
+        for (JsonObject record : stateRecords(path)) {
+            if ("TURN_OVER".equals(record.get("event").getAsString()))
+                result.add(record);
+        }
+        return result;
+    }
+
+    private static String turnOverKey(JsonObject record) {
+        return record.get("round").getAsInt() + ":" + record.get("turn").getAsInt();
     }
 }
