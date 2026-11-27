@@ -2,6 +2,7 @@ package players.jsonBagPlayers;
 
 import core.AbstractGameState;
 import core.actions.AbstractAction;
+import evaluation.containers.GameStateContainerFactory;
 import games.GameType;
 import players.simple.OSLAPlayer;
 import players.simple.RandomPlayer;
@@ -502,7 +503,7 @@ public final class JSONBagBench {
                 for (AbstractGameState gs : states) {
                     bag.startRecording();
                     Tokenizer.tokenizeInto(core.AbstractGameStateContainer.class.cast(
-                            players.jsonBagPlayers.GameStateContainerFactory.createContainer(gs)), bag,
+                            GameStateContainerFactory.createContainer(gs)), bag,
                             new TokenizeOptions("", TokenizeOptions.ArrayTokens.BOTH, false, false, false, false,
                                     Set.of(), false));
                     bag.rollback();

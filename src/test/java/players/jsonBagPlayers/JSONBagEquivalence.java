@@ -2,6 +2,7 @@ package players.jsonBagPlayers;
 
 import core.AbstractGameState;
 import core.actions.AbstractAction;
+import evaluation.containers.GameStateContainerFactory;
 import games.GameType;
 import players.simple.RandomPlayer;
 
