@@ -15,7 +15,7 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Sequence
 
 import numpy as np
 from scipy.io import mmread
@@ -26,6 +26,11 @@ DEFAULT_K = 500
 MODE_FULL = "full"
 MODE_SEG4 = "seg4"
 META_FORMAT = "jsonbag-feature-matrix/1"
+
+DEFAULT_OUTPUT_NAMES = {
+    MODE_FULL: ("features-top500.json", "selection-report-top500.json"),
+    MODE_SEG4: ("features-top500-seg4.json", "selection-report-top500-seg4.json"),
+}
 
 MATRIX_FILE = "matrix.mtx"
 TOKENS_FILE = "tokens.json"
@@ -285,21 +290,82 @@ def select_full(input_dir: Path, output_path: Path, report_path: Path, k: int = 
     return selected
 
 
+def select_seg4(input_dir: Path, output_path: Path, report_path: Path, k: int = DEFAULT_K) -> list[str]:
+    """Fit one MDI forest per segment and freeze the uncapped union of their top-k lists."""
+    data = _load_matrix_data(input_dir, MODE_SEG4)
+    train_index, validation_index = _split_indices(data.rows)
+    labels = _labels(data.rows)
+    _require_classes(labels, train_index, "Training split")
+
+    per_segment = []
+    for segment in SEGMENTS:
+        segment_index = [index for index in train_index
+                         if data.rows[index]["segment"] == segment]
+        if not segment_index:
+            raise ValueError("Segment %d has no training rows; the segmented selector needs all "
+                             "four segments in the training split" % segment)
+        _require_classes(labels, segment_index, "Segment %d training rows" % segment)
+        forest = _fit_forest(data.matrix[segment_index], labels[segment_index])
+        per_segment.append(sorted(top_k(forest.feature_importances_, data.tokens, k)))
+
+    selected = union_tokens(per_segment)
+    shortfall = max(0, k - len(data.tokens))
+
+    evaluation_forest = _fit_forest(_select_columns(data, selected)[train_index], labels[train_index])
+    metrics = _validation_metrics(
+        evaluation_forest, _select_columns(data, selected)[validation_index],
+        labels[validation_index], np.unique(labels[train_index]))
+
+    report = _report_header(data, MODE_SEG4, k, selected, shortfall,
+                            len(train_index), len(validation_index))
+    report["unionCount"] = len(selected)
+    report["perSegmentCounts"] = [len(tokens) for tokens in per_segment]
+    report["perSegmentTokens"] = [list(tokens) for tokens in per_segment]
+    report["validation"] = metrics
+
+    _write_json(output_path, selected)
+    _write_json(report_path, report)
+    return selected
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Top-k MDI feature selection for JSON-Bag matrices")
     parser.add_argument("--input", required=True, type=Path, help="matrix directory (full/ or seg4/)")
-    parser.add_argument("--output", required=True, type=Path, help="selected token JSON file")
-    parser.add_argument("--report", required=True, type=Path, help="selection report JSON file")
+    parser.add_argument("--output", type=Path,
+                        help="selected token JSON file (default: features-top500[-seg4].json)")
+    parser.add_argument("--report", type=Path,
+                        help="selection report JSON file (default: selection-report-top500[-seg4].json)")
     parser.add_argument("--mode", required=True, choices=(MODE_FULL, MODE_SEG4))
     parser.add_argument("--k", type=int, default=DEFAULT_K)
     args = parser.parse_args(argv)
 
-    data = _load_matrix_data(args.input, args.mode)
-    if args.mode == MODE_FULL:
-        selected = select_full(args.input, args.output, args.report, k=args.k)
-    else:
-        raise NotImplementedError("seg4 selector is not implemented yet")
-    print("Selected %d tokens from %d for %s mode" % (len(selected), len(data.tokens), args.mode))
+    input_dir = Path(args.input)
+    try:
+        meta = _read_json(input_dir / META_FILE)
+    except (OSError, json.JSONDecodeError) as error:
+        print("error: could not read %s: %s" % (input_dir / META_FILE, error), file=sys.stderr)
+        return 2
+    if meta.get("mode") != args.mode:
+        print("error: --mode %s does not match matrix-meta.json mode %r"
+              % (args.mode, meta.get("mode")), file=sys.stderr)
+        return 2
+
+    default_output, default_report = DEFAULT_OUTPUT_NAMES[args.mode]
+    features_dir = input_dir.resolve().parent
+    output = args.output or features_dir / default_output
+    report = args.report or features_dir / default_report
+
+    try:
+        if args.mode == MODE_FULL:
+            selected = select_full(input_dir, output, report, k=args.k)
+        else:
+            selected = select_seg4(input_dir, output, report, k=args.k)
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        print("error: %s" % error, file=sys.stderr)
+        return 2
+
+    print("Selected %d of %s tokens for %s mode"
+          % (len(selected), meta.get("columns"), args.mode))
     return 0
 
 
