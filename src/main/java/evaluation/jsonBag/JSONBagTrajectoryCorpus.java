@@ -122,6 +122,13 @@ final class JSONBagTrajectoryCorpus {
             entries.add(new Entry(trajectoryId, split, trajectory));
         }
 
+        for (Entry entry : entries)
+            if (entry.split() == SplitAssigner.Split.TEST
+                    && !reservedTestSeeds.contains(entry.trajectory().header().seed()))
+                throw new IllegalArgumentException("Trajectory '" + entry.trajectoryId()
+                        + "' has the test split but its seed " + entry.trajectory().header().seed()
+                        + " is not listed in reservedTestSeeds");
+
         for (Long reservedSeed : reservedTestSeeds)
             if (!testSeedsSeen.contains(reservedSeed))
                 throw new IllegalArgumentException("Reserved test seed " + reservedSeed
@@ -189,6 +196,9 @@ final class JSONBagTrajectoryCorpus {
             if (!seeds.add(seed))
                 throw new IllegalArgumentException("reservedTestSeeds contains duplicate seed " + seed);
         }
+        if (seeds.isEmpty())
+            throw new IllegalArgumentException("splits field 'reservedTestSeeds' must not be empty;"
+                    + " a SplitAssigner assignment always reserves at least one test seed");
         return seeds;
     }
 

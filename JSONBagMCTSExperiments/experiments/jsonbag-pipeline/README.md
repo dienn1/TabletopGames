@@ -10,7 +10,7 @@ campaign `pilot`, game `Connect4`, 2 players, seeds 101–110, one game per seed
 the real campaign must point at the selected-V descriptor for the game.
 
 Everything generated lands under `JSONBagMCTSExperiments/experiments/jsonbag-pipeline/pilot/Connect4/`
-and stays untracked. The committed inputs are the campaign config, this README,
+and is gitignored. The committed bundle contains only the campaign config, this README,
 `JSONBagMCTSExperiments/README.md` and the feature-selection script with its requirements and tests;
 they are listed under "Expected staged files" below.
 
@@ -60,7 +60,7 @@ java -cp target/TAG.jar evaluation.jsonBag.JSONBagFeatureListValidator \
 ```bash
 grep -RIn -E 'permutation_importance|Boruta|stability_selection|correlation' \
   JSONBagMCTSExperiments/scripts/jsonbag_feature_selection || true   # expected: no matches
-git status --short Experiments/                                      # expected: empty
+git status --short JSONBagMCTSExperiments/                           # expected: empty (generated run roots are gitignored)
 ```
 
 ## Expected staged files
@@ -75,7 +75,7 @@ JSONBagMCTSExperiments/
   scripts/jsonbag_feature_selection/tests/test_select_features.py              committed
 ```
 
-## Generated (untracked) run root
+## Generated (gitignored) run root
 
 After a successful run:
 

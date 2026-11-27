@@ -1,6 +1,7 @@
 package evaluation.jsonBag;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import org.junit.Before;
 import org.junit.Rule;
@@ -137,11 +138,20 @@ public class JSONBagTrajectoryCorpusTest {
     }
 
     private void writeSplits(JsonArray reservedTestSeeds) {
+        JsonObject json = baseSplits();
+        json.add("reservedTestSeeds", reservedTestSeeds);
+        writeSplits(json);
+    }
+
+    private JsonObject baseSplits() {
         JsonObject json = new JsonObject();
         json.addProperty("format", "jsonbag-splits/1");
         json.addProperty("campaign", CAMPAIGN);
         json.addProperty("game", GAME);
-        json.add("reservedTestSeeds", reservedTestSeeds);
+        return json;
+    }
+
+    private void writeSplits(JsonObject json) {
         JsonObject trajectories = new JsonObject();
         splitAssignments.forEach(trajectories::addProperty);
         json.add("trajectories", trajectories);
@@ -157,6 +167,10 @@ public class JSONBagTrajectoryCorpusTest {
 
     private IllegalArgumentException assertRejected(JsonArray reservedTestSeeds, String... fragments) {
         writeSplits(reservedTestSeeds);
+        return assertSplitsRejected(fragments);
+    }
+
+    private IllegalArgumentException assertSplitsRejected(String... fragments) {
         try {
             JSONBagTrajectoryCorpus.load(gameDir);
             fail("expected the corpus to reject splits.json");
@@ -192,6 +206,63 @@ public class JSONBagTrajectoryCorpusTest {
     }
 
     @Test
+    public void acceptsUnreservedTrainSeedAlongsideReservedTestSeed() {
+        writeTrajectory("c-Connect4-s3-g0001", 3L, "train");
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test");
+        writeSplits(reserved(7));
+
+        JSONBagTrajectoryCorpus corpus = JSONBagTrajectoryCorpus.load(gameDir);
+
+        assertEquals(2, corpus.entries().size());
+        assertEquals(SplitAssigner.Split.TRAIN, corpus.entries().get(0).split());
+        assertEquals(SplitAssigner.Split.TEST, corpus.entries().get(1).split());
+    }
+
+    @Test
+    public void rejectsEmptyReservedTestSeeds() {
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test");
+
+        assertRejected(reserved(), "reservedTestSeeds", "empty");
+    }
+
+    @Test
+    public void rejectsTestSeedNotListedInReservedTestSeeds() {
+        writeTrajectory("c-Connect4-s3-g0001", 3L, "train");
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test");
+        writeTrajectory("c-Connect4-s8-g0001", 8L, "test");
+
+        assertRejected(reserved(7), "8", "test split", "not listed", "reservedTestSeeds");
+    }
+
+    @Test
+    public void rejectsMissingReservedTestSeeds() {
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test");
+        writeSplits(baseSplits());
+
+        assertSplitsRejected("reservedTestSeeds");
+    }
+
+    @Test
+    public void rejectsNullReservedTestSeeds() {
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test");
+        JsonObject json = baseSplits();
+        json.add("reservedTestSeeds", JsonNull.INSTANCE);
+        writeSplits(json);
+
+        assertSplitsRejected("reservedTestSeeds");
+    }
+
+    @Test
+    public void rejectsNonArrayReservedTestSeeds() {
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test");
+        JsonObject json = baseSplits();
+        json.addProperty("reservedTestSeeds", "7");
+        writeSplits(json);
+
+        assertSplitsRejected("reservedTestSeeds", "array");
+    }
+
+    @Test
     public void rejectsReservedSeedWithoutTestTrajectory() {
         writeTrajectory("c-Connect4-s7-g0001", 7L, "train");
 
@@ -202,7 +273,7 @@ public class JSONBagTrajectoryCorpusTest {
     public void rejectsUppercaseSplitToken() {
         writeTrajectory("c-Connect4-s7-g0001", 7L, "TRAIN");
 
-        assertRejected(reserved(), "TRAIN", "lowercase");
+        assertRejected(reserved(7), "TRAIN", "lowercase");
     }
 
     @Test

@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -38,6 +39,8 @@ public class JSONBagFeatureMatrixBuilderTest {
     private static final String DESCRIPTOR = "json/players/random.json";
     private static final String DESCRIPTOR_SHA = "abc";
     private static final String COMMIT = "0123456789abcdef0123456789abcdef01234567";
+    private static final String RESERVED_TEST_ID = "c-Connect4-s999-g0001";
+    private static final long RESERVED_TEST_SEED = 999L;
 
     @Rule
     public TemporaryFolder temporaryFolder = new TemporaryFolder();
@@ -45,6 +48,8 @@ public class JSONBagFeatureMatrixBuilderTest {
     private Path gameDir;
     private final Map<String, String> splitAssignments = new LinkedHashMap<>();
     private final Map<String, Long> trajectorySeeds = new LinkedHashMap<>();
+    private int corpusPlayers = -1;
+    private TokenizeOptions corpusOptions = TokenizeOptions.DEFAULT;
 
     @Before
     public void setup() throws IOException {
@@ -130,6 +135,10 @@ public class JSONBagFeatureMatrixBuilderTest {
         }
         splitAssignments.put(id, split);
         trajectorySeeds.put(id, seed);
+        if (corpusPlayers < 0) {
+            corpusPlayers = nPlayers;
+            corpusOptions = options;
+        }
         return file;
     }
 
@@ -178,6 +187,7 @@ public class JSONBagFeatureMatrixBuilderTest {
     }
 
     private void writeSplits() {
+        ensureReservedTestTrajectory();
         JsonObject json = new JsonObject();
         json.addProperty("format", "jsonbag-splits/1");
         json.addProperty("campaign", CAMPAIGN);
@@ -195,6 +205,22 @@ public class JSONBagFeatureMatrixBuilderTest {
         splitAssignments.forEach(trajectories::addProperty);
         json.add("trajectories", trajectories);
         PipelineJson.writeAtomic(gameDir.resolve("splits.json"), json);
+    }
+
+    /**
+     * A SplitAssigner assignment always reserves at least one test seed, so a valid corpus always has a test
+     * trajectory. Fixtures that do not exercise the test split get a minimal one; the matrix builder excludes it
+     * before collecting rows or vocabulary.
+     */
+    private void ensureReservedTestTrajectory() {
+        if (splitAssignments.containsValue("test"))
+            return;
+        int nPlayers = corpusPlayers < 2 ? 2 : corpusPlayers;
+        List<JsonObject> states = new ArrayList<>();
+        for (int step = 0; step < 5; step++)
+            states.add(new JsonObject());
+        writeTrajectory(RESERVED_TEST_ID, RESERVED_TEST_SEED, "test",
+                Collections.nCopies(nPlayers, "LOSE_GAME"), states, corpusOptions);
     }
 
     private void writePrototype(int seat, Map<String, Integer> counts) {
@@ -359,7 +385,7 @@ public class JSONBagFeatureMatrixBuilderTest {
         JsonObject excluded = meta.getAsJsonObject("excluded");
         assertEquals(1, excluded.get("draws").getAsInt());
         assertEquals(1, excluded.get("multipleWinners").getAsInt());
-        assertEquals(0, excluded.get("test").getAsInt());
+        assertEquals(1, excluded.get("test").getAsInt());
     }
 
     @Test
