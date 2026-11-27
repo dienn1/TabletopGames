@@ -1,0 +1,178 @@
+package evaluation.jsonBag;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonSyntaxException;
+import players.jsonBagPlayers.TokenizeOptions;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * The trajectories of one game directory, paired with their split assignment and validated against the
+ * trajectory contract.
+ * <p>
+ * Every file named in {@code splits.json} is read through {@link TrajectoryJsonlReader}, so a missing file, a
+ * missing footer or a mixed tokenizer configuration fails before any downstream phase writes output.
+ */
+final class JSONBagTrajectoryCorpus {
+
+    private static final String SPLITS_FORMAT = "jsonbag-splits/1";
+
+    record Entry(String trajectoryId, SplitAssigner.Split split, TrajectoryJsonlReader.Trajectory trajectory) {
+    }
+
+    private final String game;
+    private final int nPlayers;
+    private final JsonObject tokenizer;
+    private final TokenizeOptions options;
+    private final List<Entry> entries;
+
+    private JSONBagTrajectoryCorpus(String game, int nPlayers, JsonObject tokenizer, TokenizeOptions options,
+                                    List<Entry> entries) {
+        this.game = game;
+        this.nPlayers = nPlayers;
+        this.tokenizer = tokenizer;
+        this.options = options;
+        this.entries = List.copyOf(entries);
+    }
+
+    static JSONBagTrajectoryCorpus load(Path gameDir) {
+        Path splitsPath = gameDir.resolve("splits.json");
+        if (!Files.isRegularFile(splitsPath))
+            throw new IllegalArgumentException("Missing splits.json: " + splitsPath);
+
+        JsonObject splits = readObject(splitsPath);
+        String format = requireString(splits, "format");
+        if (!SPLITS_FORMAT.equals(format))
+            throw new IllegalArgumentException("Unsupported splits format '" + format + "', expected "
+                    + SPLITS_FORMAT);
+        String game = requireNonEmptyString(splits, "game");
+        JsonElement trajectoriesElement = splits.get("trajectories");
+        if (trajectoriesElement == null || !trajectoriesElement.isJsonObject()
+                || trajectoriesElement.getAsJsonObject().size() == 0)
+            throw new IllegalArgumentException("splits.json must contain a non-empty trajectories object");
+
+        Path trajectoriesDir = gameDir.resolve("trajectories");
+        List<Entry> entries = new ArrayList<>();
+        String tokenizerKey = null;
+        JsonObject tokenizer = null;
+        TokenizeOptions options = null;
+        int nPlayers = -1;
+
+        List<Map.Entry<String, JsonElement>> splitEntries =
+                new ArrayList<>(trajectoriesElement.getAsJsonObject().entrySet());
+        splitEntries.sort(Comparator.comparing(Map.Entry::getKey));
+
+        for (Map.Entry<String, JsonElement> splitEntry : splitEntries) {
+            String trajectoryId = splitEntry.getKey();
+            String splitName = splitEntry.getValue().isJsonPrimitive()
+                    && splitEntry.getValue().getAsJsonPrimitive().isString()
+                    ? splitEntry.getValue().getAsString()
+                    : null;
+            if (splitName == null)
+                throw new IllegalArgumentException("Split for trajectory '" + trajectoryId + "' must be a string");
+            SplitAssigner.Split split = parseSplit(trajectoryId, splitName);
+
+            Path file = trajectoriesDir.resolve(trajectoryId + ".jsonl");
+            if (!Files.isRegularFile(file))
+                throw new IllegalArgumentException("Split entry '" + trajectoryId
+                        + "' has no trajectory file: " + file);
+
+            TrajectoryJsonlReader.Trajectory trajectory = TrajectoryJsonlReader.read(file);
+            TrajectoryJsonlReader.Header header = trajectory.header();
+            if (!game.equals(header.game()))
+                throw new IllegalArgumentException("Trajectory '" + trajectoryId + "' is for game '"
+                        + header.game() + "', but splits.json is for '" + game + "'");
+
+            String headerTokenizerKey = PipelineJson.COMPACT.toJson(header.tokenizer());
+            if (tokenizerKey == null) {
+                tokenizerKey = headerTokenizerKey;
+                tokenizer = header.tokenizer();
+                options = TokenizeOptionsJson.fromJson(header.tokenizer().getAsJsonObject("options"));
+                nPlayers = header.nPlayers();
+            } else if (!tokenizerKey.equals(headerTokenizerKey)) {
+                throw new IllegalArgumentException("Trajectory '" + trajectoryId
+                        + "' uses different tokenizer options from the first trajectory");
+            }
+
+            if (header.nPlayers() != nPlayers)
+                throw new IllegalArgumentException("Trajectory '" + trajectoryId + "' has nPlayers "
+                        + header.nPlayers() + ", expected " + nPlayers);
+
+            entries.add(new Entry(trajectoryId, split, trajectory));
+        }
+
+        return new JSONBagTrajectoryCorpus(game, nPlayers, tokenizer, options, entries);
+    }
+
+    String game() {
+        return game;
+    }
+
+    int nPlayers() {
+        return nPlayers;
+    }
+
+    JsonObject tokenizer() {
+        return tokenizer;
+    }
+
+    TokenizeOptions options() {
+        return options;
+    }
+
+    List<Entry> entries() {
+        return entries;
+    }
+
+    private static SplitAssigner.Split parseSplit(String trajectoryId, String splitName) {
+        switch (splitName.toLowerCase(Locale.ROOT)) {
+            case "train":
+                return SplitAssigner.Split.TRAIN;
+            case "validation":
+                return SplitAssigner.Split.VALIDATION;
+            case "test":
+                return SplitAssigner.Split.TEST;
+            default:
+                throw new IllegalArgumentException("Unknown split '" + splitName
+                        + "' for trajectory '" + trajectoryId + "'");
+        }
+    }
+
+    static JsonObject readObject(Path path) {
+        try {
+            JsonElement parsed = JsonParser.parseString(Files.readString(path, StandardCharsets.UTF_8));
+            if (!parsed.isJsonObject())
+                throw new IllegalArgumentException("Expected a JSON object: " + path);
+            return parsed.getAsJsonObject();
+        } catch (JsonSyntaxException e) {
+            throw new IllegalArgumentException("Invalid JSON in " + path, e);
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not read " + path, e);
+        }
+    }
+
+    private static String requireString(JsonObject object, String field) {
+        JsonElement element = object.get(field);
+        if (element == null || element.isJsonNull() || !element.isJsonPrimitive()
+                || !element.getAsJsonPrimitive().isString())
+            throw new IllegalArgumentException("Missing or non-string splits field '" + field + "'");
+        return element.getAsString();
+    }
+
+    private static String requireNonEmptyString(JsonObject object, String field) {
+        String value = requireString(object, field);
+        if (value.isBlank())
+            throw new IllegalArgumentException("splits field '" + field + "' must not be blank");
+        return value;
+    }
+}
