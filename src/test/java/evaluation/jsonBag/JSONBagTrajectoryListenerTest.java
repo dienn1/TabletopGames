@@ -333,6 +333,107 @@ public class JSONBagTrajectoryListenerTest {
         assertEquals(2, trajectory.footer().scores().size());
     }
 
+    @Test
+    public void gameOverReplacesMatchingPendingTurnOverAndKeepsItsStep() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = startedListener(game, trajectoryFile);
+        AbstractGameState state = game.getGameState();
+
+        listener.onEvent(Event.createEvent(Event.GameEvent.TURN_OVER, state, 0));
+        listener.onEvent(Event.createEvent(Event.GameEvent.GAME_OVER, state));
+
+        assertFalse(Files.exists(partOf(trajectoryFile)));
+        List<JsonObject> states = stateRecords(trajectoryFile);
+        assertEquals(2, states.size());
+        assertEquals("ABOUT_TO_START", states.get(0).get("event").getAsString());
+        JsonObject terminal = states.get(1);
+        assertEquals("GAME_OVER", terminal.get("event").getAsString());
+        assertEquals("the terminal record keeps the replaced TURN_OVER step",
+                1, terminal.get("step").getAsInt());
+        assertEquals(-1, terminal.get("player").getAsInt());
+
+        List<JsonObject> all = records(trajectoryFile);
+        assertEquals(2, all.get(all.size() - 1).get("stateCount").getAsInt());
+        assertEquals(states.size(), all.get(all.size() - 1).get("stateCount").getAsInt());
+    }
+
+    @Test
+    public void gameOverAppendsWhenNoMatchingTurnOver() throws IOException {
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = newListener(trajectoryFile);
+        Game.runOne(GameType.Connect4, null,
+                List.of(new RandomPlayer(new Random(7)), new RandomPlayer(new Random(8))),
+                42L, false, List.of(listener), null, 0);
+
+        List<JsonObject> states = stateRecords(trajectoryFile);
+        JsonObject terminal = states.get(states.size() - 1);
+        assertEquals("GAME_OVER", terminal.get("event").getAsString());
+        assertEquals("the terminal record is appended after every turn record",
+                states.size() - 1, terminal.get("step").getAsInt());
+        assertEquals(states.size() - 2, states.get(states.size() - 2).get("step").getAsInt());
+    }
+
+    @Test
+    public void footerHasStateCountRoundCountResultsAndScores() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = startedListener(game, trajectoryFile);
+        AbstractGameState state = game.getGameState();
+        listener.onEvent(Event.createEvent(Event.GameEvent.TURN_OVER, state, 0));
+        listener.onEvent(Event.createEvent(Event.GameEvent.GAME_OVER, state));
+
+        List<JsonObject> all = records(trajectoryFile);
+        JsonObject footer = all.get(all.size() - 1);
+        assertEquals("footer", footer.get("record").getAsString());
+        assertEquals(stateRecords(trajectoryFile).size(), footer.get("stateCount").getAsInt());
+        assertEquals(state.getRoundCounter(), footer.get("ROUND_COUNT").getAsInt());
+
+        JsonArray results = footer.getAsJsonArray("results");
+        JsonArray scores = footer.getAsJsonArray("scores");
+        assertEquals(2, results.size());
+        assertEquals(2, scores.size());
+        for (int i = 0; i < 2; i++) {
+            assertEquals(state.getPlayerResults()[i].name(), results.get(i).getAsString());
+            assertEquals(state.getGameScore(i), scores.get(i).getAsDouble(), 1e-9);
+        }
+        assertNotNull(footer.get("completedAt"));
+    }
+
+    @Test
+    public void zeroTurnOverDeletesPartAndThrows() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = startedListener(game, trajectoryFile);
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> listener.onEvent(Event.createEvent(Event.GameEvent.GAME_OVER, game.getGameState())));
+        assertTrue(e.getMessage(), e.getMessage().contains(TRAJECTORY_ID));
+        assertFalse("the .part must be deleted", Files.exists(partOf(trajectoryFile)));
+        assertFalse("no final file on a zero-turn game", Files.exists(trajectoryFile));
+    }
+
+    @Test
+    public void missingGameOverLeavesPartForDiagnosis() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = startedListener(game, trajectoryFile);
+        AbstractGameState state = game.getGameState();
+
+        listener.onEvent(Event.createEvent(Event.GameEvent.TURN_OVER, state, 0));
+        listener.onEvent(Event.createEvent(Event.GameEvent.ACTION_TAKEN, state, 0));
+
+        Path part = partOf(trajectoryFile);
+        assertTrue(Files.exists(part));
+        assertFalse(Files.exists(trajectoryFile));
+        List<JsonObject> all = records(part);
+        assertEquals(3, all.size());
+        assertEquals("header", all.get(0).get("record").getAsString());
+        assertEquals("ABOUT_TO_START", all.get(1).get("event").getAsString());
+        assertEquals("TURN_OVER", all.get(2).get("event").getAsString());
+        assertEquals("state", all.get(2).get("record").getAsString());
+    }
+
     private static List<JsonObject> turnOverRecords(Path path) {
         List<JsonObject> result = new ArrayList<>();
         for (JsonObject record : stateRecords(path)) {

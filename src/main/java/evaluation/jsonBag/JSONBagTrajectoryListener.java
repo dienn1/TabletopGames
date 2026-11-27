@@ -138,12 +138,35 @@ public class JSONBagTrajectoryListener implements IGameListener {
     private void writeTerminal(AbstractGameState state) {
         if (writer == null)
             throw new IllegalStateException("GAME_OVER before ABOUT_TO_START for " + context.trajectoryId());
-        flushPending();
-        writeRecord(stateRecord(state, nextStep++, "GAME_OVER", -1));
+        String terminalKey = state.getRoundCounter() + ":" + state.getTurnCounter();
+        if (stateCount == 1 && pendingTurnOver == null) {
+            closeWriter();
+            deletePart();
+            throw new IllegalStateException("GAME_OVER before any TURN_OVER: " + context.trajectoryId());
+        }
+        JsonObject terminal;
+        if (pendingTurnOver != null && terminalKey.equals(pendingKey)) {
+            terminal = stateRecord(state, pendingStep, "GAME_OVER", -1);
+            pendingTurnOver = null;
+            pendingKey = null;
+        } else {
+            if (pendingTurnOver != null)
+                flushPending();
+            terminal = stateRecord(state, nextStep++, "GAME_OVER", -1);
+        }
+        writeRecord(terminal);
         stateCount++;
         writeFooter(state);
         closeWriter();
         movePartToFinal();
+    }
+
+    private void deletePart() {
+        try {
+            Files.deleteIfExists(part);
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not delete incomplete trajectory " + part, e);
+        }
     }
 
     private void writeFooter(AbstractGameState state) {
