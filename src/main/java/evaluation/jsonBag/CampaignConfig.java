@@ -4,10 +4,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSyntaxException;
 import games.GameType;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -50,6 +53,8 @@ public final class CampaignConfig {
         if (!CAMPAIGN_PATTERN.matcher(campaign).matches())
             throw new IllegalArgumentException("campaign must match " + CAMPAIGN_PATTERN.pattern()
                     + ", got '" + campaign + "'");
+        if (".".equals(campaign) || "..".equals(campaign))
+            throw new IllegalArgumentException("campaign must not be '.' or '..', got '" + campaign + "'");
 
         String gameName = requireString(json, "game");
         GameType game;
@@ -72,7 +77,13 @@ public final class CampaignConfig {
         for (JsonElement element : seedArray) {
             if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber())
                 throw new IllegalArgumentException("seeds must contain numbers");
-            long seed = element.getAsLong();
+            JsonPrimitive primitive = element.getAsJsonPrimitive();
+            long seed;
+            try {
+                seed = decimal(primitive).longValueExact();
+            } catch (ArithmeticException | NumberFormatException e) {
+                throw new IllegalArgumentException("seed must be an integer, got " + primitive.getAsString(), e);
+            }
             if (!uniqueSeeds.add(seed))
                 throw new IllegalArgumentException("seeds must be unique, duplicate seed " + seed);
             seeds.add(seed);
@@ -137,8 +148,8 @@ public final class CampaignConfig {
     }
 
     private static JsonObject readObject(Path path) {
-        try {
-            JsonElement parsed = JsonParser.parseReader(Files.newBufferedReader(path, StandardCharsets.UTF_8));
+        try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            JsonElement parsed = JsonParser.parseReader(reader);
             if (!parsed.isJsonObject())
                 throw new IllegalArgumentException("Campaign config must be a JSON object: " + path);
             return parsed.getAsJsonObject();
@@ -174,7 +185,17 @@ public final class CampaignConfig {
         JsonElement element = required(json, field);
         if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber())
             throw new IllegalArgumentException("Campaign field '" + field + "' must be a number");
-        return element.getAsInt();
+        JsonPrimitive primitive = element.getAsJsonPrimitive();
+        try {
+            return decimal(primitive).intValueExact();
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new IllegalArgumentException("Campaign field '" + field + "' must be an integer, got "
+                    + primitive.getAsString(), e);
+        }
+    }
+
+    private static BigDecimal decimal(JsonPrimitive primitive) {
+        return new BigDecimal(primitive.getAsString());
     }
 
     private static JsonArray requireArray(JsonObject json, String field) {

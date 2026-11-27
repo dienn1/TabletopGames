@@ -320,4 +320,72 @@ public class TrajectoryJsonlReaderTest {
 
         assertTrue(error.getMessage(), error.getMessage().contains("split"));
     }
+
+    @Test
+    public void rejectsFractionalSeed() throws IOException {
+        List<JsonObject> records = validTrajectory();
+        records.get(0).addProperty("seed", 7.5);
+        Path path = write(TRAJECTORY_ID + ".jsonl", records);
+
+        IllegalArgumentException error = expectRejected(path);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("seed"));
+        assertTrue(error.getMessage(), error.getMessage().contains("7.5"));
+    }
+
+    @Test
+    public void rejectsFractionalNPlayers() throws IOException {
+        List<JsonObject> records = validTrajectory();
+        records.get(0).addProperty("nPlayers", 2.5);
+        Path path = write(TRAJECTORY_ID + ".jsonl", records);
+
+        IllegalArgumentException error = expectRejected(path);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("nPlayers"));
+        assertTrue(error.getMessage(), error.getMessage().contains("2.5"));
+    }
+
+    @Test
+    public void rejectsGameOverWithAPlayerSeat() throws IOException {
+        List<JsonObject> records = validTrajectory();
+        records.set(4, state(3, "GAME_OVER", 0, 0, 2, 0));
+        Path path = write(TRAJECTORY_ID + ".jsonl", records);
+
+        IllegalArgumentException error = expectRejected(path);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("GAME_OVER"));
+    }
+
+    @Test
+    public void rejectsStepsThatAreNotConsecutiveFromZero() throws IOException {
+        List<JsonObject> records = validTrajectory();
+        records.set(3, state(4, "TURN_OVER", 0, 0, 1, 1));
+        Path path = write(TRAJECTORY_ID + ".jsonl", records);
+
+        IllegalArgumentException error = expectRejected(path);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("step"));
+    }
+
+    @Test
+    public void rejectsACommitThatIsNotFortyLowercaseHexCharacters() throws IOException {
+        List<JsonObject> records = validTrajectory();
+        records.get(0).getAsJsonObject("code").addProperty("commit", "0123456789abcdef");
+        Path path = write(TRAJECTORY_ID + ".jsonl", records);
+
+        IllegalArgumentException error = expectRejected(path);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("commit"));
+    }
+
+    @Test
+    public void rejectsACreatedAtThatIsNotAnInstant() throws IOException {
+        List<JsonObject> records = validTrajectory();
+        records.get(0).addProperty("createdAt", "27/11/2026 00:00");
+        Path path = write(TRAJECTORY_ID + ".jsonl", records);
+
+        IllegalArgumentException error = expectRejected(path);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("createdAt"));
+    }
 }

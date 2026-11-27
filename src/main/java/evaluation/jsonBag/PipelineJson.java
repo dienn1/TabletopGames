@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonSyntaxException;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -94,11 +95,18 @@ public final class PipelineJson {
      */
     public static List<JsonObject> readJsonLines(Path path) {
         try {
+            List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
             List<JsonObject> result = new ArrayList<>();
-            for (String line : Files.readAllLines(path, StandardCharsets.UTF_8)) {
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i);
                 if (line.isBlank())
                     continue;
-                result.add(JsonParser.parseString(line).getAsJsonObject());
+                try {
+                    result.add(JsonParser.parseString(line).getAsJsonObject());
+                } catch (JsonSyntaxException e) {
+                    throw new IllegalArgumentException("Invalid JSON on physical line " + (i + 1)
+                            + " of " + path, e);
+                }
             }
             return result;
         } catch (IOException e) {

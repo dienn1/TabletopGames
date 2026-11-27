@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 
 import static org.junit.Assert.*;
@@ -49,6 +50,40 @@ public class PipelineJsonTest {
         assertEquals(1, lines.get(0).get("a").getAsInt());
         assertEquals(2, lines.get(1).get("a").getAsInt());
         assertEquals(3, lines.get(2).getAsJsonObject("b").get("c").getAsInt());
+    }
+
+    @Test
+    public void readJsonLinesRejectsMalformedJson() throws IOException {
+        Path path = file("bad.jsonl", "{\"a\":1}\n\n{\"a\":\n");
+
+        try {
+            PipelineJson.readJsonLines(path);
+            fail("Malformed JSONL should be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains(path.toString()));
+            assertTrue(expected.getMessage(), expected.getMessage().contains("line 3"));
+        }
+    }
+
+    @Test
+    public void utcNowIsAnIsoInstantEndingInZ() {
+        String now = PipelineJson.utcNow();
+        assertTrue("Not an ISO-8601 instant: " + now, now.endsWith("Z"));
+        assertNotNull(Instant.parse(now));
+    }
+
+    @Test
+    public void prettyPrinterEmitsIndentedJsonAndCompactStaysOnOneLine() {
+        JsonObject value = JsonParser.parseString("{\"a\":1,\"b\":{\"c\":2}}").getAsJsonObject();
+
+        String pretty = PipelineJson.PRETTY.toJson(value);
+        assertTrue(pretty, pretty.contains("\n"));
+        assertTrue(pretty, pretty.contains("  \"a\""));
+        assertEquals(value, JsonParser.parseString(pretty).getAsJsonObject());
+
+        String compact = PipelineJson.COMPACT.toJson(value);
+        assertFalse(compact, compact.contains("\n"));
+        assertEquals(value, JsonParser.parseString(compact).getAsJsonObject());
     }
 
     @Test

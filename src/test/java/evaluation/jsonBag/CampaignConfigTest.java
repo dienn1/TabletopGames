@@ -158,4 +158,53 @@ public class CampaignConfigTest {
 
         assertTrue(error.getMessage(), error.getMessage().contains("nPlayers"));
     }
+
+    @Test
+    public void rejectsFractionalNPlayers() throws IOException {
+        JsonObject json = validConfig();
+        json.addProperty("nPlayers", 2.5);
+
+        IllegalArgumentException error = expectRejected(json);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("nPlayers"));
+        assertTrue(error.getMessage(), error.getMessage().contains("2.5"));
+    }
+
+    @Test
+    public void rejectsFractionalSeed() throws IOException {
+        JsonObject json = validConfig();
+        JsonArray seeds = new JsonArray();
+        seeds.add(101);
+        seeds.add(101.5);
+        json.add("seeds", seeds);
+
+        IllegalArgumentException error = expectRejected(json);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("seed"));
+        assertTrue(error.getMessage(), error.getMessage().contains("101.5"));
+    }
+
+    @Test
+    public void rejectsFractionalGamesPerSeed() throws IOException {
+        JsonObject json = validConfig();
+        json.addProperty("gamesPerSeed", 1.5);
+
+        IllegalArgumentException error = expectRejected(json);
+
+        assertTrue(error.getMessage(), error.getMessage().contains("gamesPerSeed"));
+        assertTrue(error.getMessage(), error.getMessage().contains("1.5"));
+    }
+
+    @Test
+    public void rejectsDotAndDotDotCampaigns() throws IOException {
+        JsonObject dot = validConfig();
+        dot.addProperty("campaign", ".");
+        IllegalArgumentException first = expectRejected(dot);
+        assertTrue(first.getMessage(), first.getMessage().contains("campaign"));
+
+        JsonObject dotDot = validConfig();
+        dotDot.addProperty("campaign", "..");
+        IllegalArgumentException second = expectRejected(dotDot);
+        assertTrue(second.getMessage(), second.getMessage().contains("campaign"));
+    }
 }

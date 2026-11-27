@@ -3,13 +3,18 @@ package evaluation.jsonBag;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import players.jsonBagPlayers.TokenizeOptions;
 
+import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Strict reader for {@code jsonbag-trajectory/1} JSONL files.
@@ -25,6 +30,7 @@ public final class TrajectoryJsonlReader {
     private static final String STATE = "state";
     private static final String FOOTER = "footer";
     private static final Set<String> EVENTS = Set.of("ABOUT_TO_START", "TURN_OVER", "GAME_OVER");
+    private static final Pattern COMMIT_PATTERN = Pattern.compile("[0-9a-f]{40}");
 
     private TrajectoryJsonlReader() {
     }
@@ -114,6 +120,10 @@ public final class TrajectoryJsonlReader {
             if (!EVENTS.contains(event))
                 throw new IllegalArgumentException("Unknown trajectory state event '" + event + "'");
 
+            if (state.step() != i)
+                throw new IllegalArgumentException("Trajectory steps must be exactly 0,1,2,...; expected step "
+                        + i + " but got " + state.step() + " (event " + event + ")");
+
             if (i > 0 && "ABOUT_TO_START".equals(event))
                 throw new IllegalArgumentException("ABOUT_TO_START is only valid as the first state");
 
@@ -122,6 +132,8 @@ public final class TrajectoryJsonlReader {
                     throw new IllegalArgumentException("Trajectory contains multiple GAME_OVER states");
                 if (i != states.size() - 1)
                     throw new IllegalArgumentException("GAME_OVER must be the last state before the footer");
+                if (state.player() != -1)
+                    throw new IllegalArgumentException("GAME_OVER player must be -1, got " + state.player());
                 sawGameOver = true;
                 gameOverCount++;
                 continue;
@@ -211,9 +223,18 @@ public final class TrajectoryJsonlReader {
 
         JsonObject code = requireObject(header, "code");
         String commit = requireString(code, "commit");
+        if (!COMMIT_PATTERN.matcher(commit).matches())
+            throw new IllegalArgumentException("Trajectory code.commit must be 40 lowercase hex characters, got '"
+                    + commit + "'");
         String jarSha256 = optionalString(code, "jarSha256");
 
-        requireString(header, "createdAt");
+        String createdAt = requireString(header, "createdAt");
+        try {
+            Instant.parse(createdAt);
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException("Trajectory header createdAt must be an ISO-8601 instant, got '"
+                    + createdAt + "'", e);
+        }
 
         return new Header(header, trajectoryId, campaign, game, seed, ordinal, nPlayers, tokenizer,
                 descriptor, descriptorSha256, commit, jarSha256);
@@ -299,17 +320,34 @@ public final class TrajectoryJsonlReader {
     }
 
     private static int requireInt(JsonObject object, String field) {
-        JsonElement element = required(object, field);
-        if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber())
-            throw new IllegalArgumentException("Trajectory field '" + field + "' must be a number");
-        return element.getAsInt();
+        JsonPrimitive primitive = requireNumber(object, field);
+        try {
+            return decimal(primitive).intValueExact();
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new IllegalArgumentException("Trajectory field '" + field + "' must be an integer, got "
+                    + primitive.getAsString(), e);
+        }
     }
 
     private static long requireLong(JsonObject object, String field) {
+        JsonPrimitive primitive = requireNumber(object, field);
+        try {
+            return decimal(primitive).longValueExact();
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new IllegalArgumentException("Trajectory field '" + field + "' must be an integer, got "
+                    + primitive.getAsString(), e);
+        }
+    }
+
+    private static JsonPrimitive requireNumber(JsonObject object, String field) {
         JsonElement element = required(object, field);
         if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber())
             throw new IllegalArgumentException("Trajectory field '" + field + "' must be a number");
-        return element.getAsLong();
+        return element.getAsJsonPrimitive();
+    }
+
+    private static BigDecimal decimal(JsonPrimitive primitive) {
+        return new BigDecimal(primitive.getAsString());
     }
 
     private static JsonObject requireObject(JsonObject object, String field) {

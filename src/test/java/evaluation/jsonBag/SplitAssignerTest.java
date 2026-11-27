@@ -143,6 +143,29 @@ public class SplitAssignerTest {
             assertEquals(expected.get(i).longValue(), reserved.get(i).getAsLong());
     }
 
+    @Test
+    public void rejectsAnAssignmentWhoseKeysDifferFromTheSeeds() {
+        List<Long> seeds = seeds(1, 10);
+        Map<Long, Split> assignment = SplitAssigner.assign(CAMPAIGN, seeds);
+
+        List<Long> extraSeed = seeds(1, 11);
+        try {
+            SplitAssigner.splitsJson(CAMPAIGN, GAME, extraSeed, 1, assignment, this::trajectoryId);
+            fail("A seed without a split assignment should be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().toLowerCase().contains("seed"));
+        }
+
+        Map<Long, Split> extraKey = new java.util.LinkedHashMap<>(assignment);
+        extraKey.put(999L, Split.TRAIN);
+        try {
+            SplitAssigner.splitsJson(CAMPAIGN, GAME, seeds, 1, extraKey, this::trajectoryId);
+            fail("A split assignment for an unknown seed should be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().toLowerCase().contains("seed"));
+        }
+    }
+
     private boolean isAscending(JsonArray values) {
         for (int i = 1; i < values.size(); i++)
             if (values.get(i).getAsLong() <= values.get(i - 1).getAsLong())

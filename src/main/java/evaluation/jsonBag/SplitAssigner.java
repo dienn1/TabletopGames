@@ -91,6 +91,14 @@ public final class SplitAssigner {
         if (gamesPerSeed < 1)
             throw new IllegalArgumentException("gamesPerSeed must be at least 1, got " + gamesPerSeed);
 
+        Set<Long> seedSet = new HashSet<>(seeds);
+        if (seedSet.size() != seeds.size())
+            throw new IllegalArgumentException("Seeds must be unique, got " + seeds.size()
+                    + " entries for " + seedSet.size() + " distinct seeds");
+        if (!seedSet.equals(assignment.keySet()))
+            throw new IllegalArgumentException("Split assignment keys " + assignment.keySet()
+                    + " do not exactly match the seeds " + seedSet);
+
         TreeMap<String, String> orderedTrajectories = new TreeMap<>();
         for (Long seed : seeds) {
             Split split = assignment.get(seed);
