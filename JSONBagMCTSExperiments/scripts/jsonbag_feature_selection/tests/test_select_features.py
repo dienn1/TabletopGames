@@ -150,5 +150,124 @@ class TopKTest(unittest.TestCase):
             self.assertTrue((tmp / "report.json").is_file())
 
 
+class FullSelectionTest(unittest.TestCase):
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.input_dir = write_matrix_fixture(self.tmp / "features" / "full")
+        self.output = self.tmp / "features" / "features-top500.json"
+        self.report = self.tmp / "features" / "selection-report-top500.json"
+
+    def select_full(self, input_dir=None, output=None, report=None, **kwargs):
+        return select_features.select_full(
+            input_dir or self.input_dir,
+            output or self.output,
+            report or self.report,
+            **kwargs)
+
+    def read_report(self):
+        return json.loads(self.report.read_text(encoding="utf-8"))
+
+    def test_fullSelectionWritesTwoSortedTokensToExactPaths(self):
+        selected = self.select_full(k=2)
+        self.assertEqual(2, len(selected))
+        self.assertEqual(sorted(selected), selected)
+        self.assertTrue(self.output.is_file())
+        self.assertTrue(self.report.is_file())
+        self.assertEqual(selected, json.loads(self.output.read_text(encoding="utf-8")))
+
+    def test_fullFeatureListIsSorted(self):
+        selected = self.select_full(k=3)
+        self.assertEqual(sorted(selected), selected)
+        self.assertEqual(len(set(selected)), len(selected))
+        self.assertEqual(selected, json.loads(self.output.read_text(encoding="utf-8")))
+
+    def test_reportContainsValidationMetrics(self):
+        self.select_full(k=2)
+        report = self.read_report()
+        self.assertIn("validation", report)
+        metrics = report["validation"]
+        for key in ("accuracy", "macroF1", "logLoss"):
+            self.assertIn(key, metrics)
+            self.assertIsInstance(metrics[key], float)
+        self.assertGreaterEqual(metrics["accuracy"], 0.0)
+        self.assertLessEqual(metrics["accuracy"], 1.0)
+        self.assertGreaterEqual(metrics["macroF1"], 0.0)
+        self.assertLessEqual(metrics["macroF1"], 1.0)
+        self.assertGreaterEqual(metrics["logLoss"], 0.0)
+        self.assertEqual(2, metrics["rows"])
+
+    def test_reportRecordsSelectionContract(self):
+        selected = self.select_full(k=2)
+        report = self.read_report()
+        self.assertEqual(str(self.input_dir.resolve()), report["inputDir"])
+        self.assertEqual(str((self.input_dir / "matrix.mtx").resolve()), report["matrixPath"])
+        self.assertEqual(str((self.input_dir / "tokens.json").resolve()), report["tokensPath"])
+        self.assertEqual("full", report["mode"])
+        self.assertEqual(2, report["k"])
+        self.assertEqual(len(selected), report["selectedCount"])
+        self.assertEqual(0, report["shortfall"])
+        self.assertEqual(2, report["nPlayers"])
+        self.assertEqual(sha256(self.input_dir / "matrix.mtx"), report["matrixSha256"])
+        self.assertEqual(sha256(self.input_dir / "tokens.json"), report["tokensSha256"])
+        self.assertEqual(4, report["trainCount"])
+        self.assertEqual(2, report["validationCount"])
+
+    def test_rejectsEmptyValidationSplit(self):
+        root = write_matrix_fixture(
+            self.tmp / "no-validation", splits=("train",) * 6)
+        with self.assertRaisesRegex(ValueError, "Validation split"):
+            self.select_full(input_dir=root)
+
+    def test_rejectsTruncatedTokensAndRows(self):
+        with self.subTest("tokens one short"):
+            root = write_matrix_fixture(self.tmp / "short-tokens")
+            tokens = json.loads((root / "tokens.json").read_text(encoding="utf-8"))
+            (root / "tokens.json").write_text(
+                json.dumps(tokens[:-1]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "tokens.json has 3 tokens"):
+                self.select_full(input_dir=root)
+
+        with self.subTest("rows one short"):
+            root = write_matrix_fixture(self.tmp / "short-rows")
+            lines = (root / "rows.jsonl").read_text(encoding="utf-8").splitlines()
+            (root / "rows.jsonl").write_text(
+                "\n".join(lines[:-1]) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "rows.jsonl has 5 rows"):
+                self.select_full(input_dir=root)
+
+    def test_defaultKIs500(self):
+        self.assertEqual(500, select_features.DEFAULT_K)
+        selected = self.select_full()
+        self.assertEqual(4, len(selected))
+        report = self.read_report()
+        self.assertEqual(500, report["k"])
+        self.assertEqual(4, report["selectedCount"])
+        self.assertEqual(496, report["shortfall"])
+
+    def test_singleClassTrainingSetIsRejected(self):
+        root = write_matrix_fixture(
+            self.tmp / "single-class", labels=(0, 0, 0, 0, 0, 1))
+        with self.assertRaisesRegex(ValueError, "at least two classes"):
+            self.select_full(input_dir=root)
+
+    def test_shortfallIsReportedWhenFewerThanKCandidatesExist(self):
+        selected = self.select_full(k=10)
+        self.assertEqual(4, len(selected))
+        report = self.read_report()
+        self.assertEqual(10, report["k"])
+        self.assertEqual(4, report["selectedCount"])
+        self.assertEqual(6, report["shortfall"])
+
+    def test_rejectsReservedTestSplit(self):
+        root = write_matrix_fixture(
+            self.tmp / "test-split",
+            splits=("train", "train", "train", "train", "validation", "test"))
+        with self.assertRaisesRegex(ValueError, "reserved test split"):
+            self.select_full(input_dir=root)
+
+
 if __name__ == "__main__":
     unittest.main()
