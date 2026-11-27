@@ -799,6 +799,102 @@ public class JSONBagFeatureMatrixBuilderTest {
         }
     }
 
+    @Test
+    public void matrixCountsMatchTokenizerForFullAndSegmentRows() throws IOException {
+        Path first = writeTrajectory("c-Connect4-s1-g0001", 1L, "train",
+                List.of("WIN_GAME", "LOSE_GAME"), repeatedBoardStates(5));
+        Path second = writeTrajectory("c-Connect4-s2-g0001", 2L, "validation",
+                List.of("LOSE_GAME", "WIN_GAME"), repeatedBoardStates(8));
+        writeSplits();
+        writePrototypesCoveringAllTrajectories(2);
+
+        JSONBagFeatureMatrixBuilder.build(gameDir);
+
+        Map<String, Path> trajectories = new LinkedHashMap<>();
+        trajectories.put("c-Connect4-s1-g0001", first);
+        trajectories.put("c-Connect4-s2-g0001", second);
+
+        boolean expectedCountAboveOne = false;
+        boolean actualCountAboveOne = false;
+        for (String mode : List.of("full", "seg4")) {
+            Path dir = gameDir.resolve("features/" + mode);
+            Matrix matrix = readMatrix(dir);
+            JsonArray tokens = readTokens(dir);
+            List<JsonObject> rows = readRows(dir);
+            int[] segments = "full".equals(mode) ? new int[]{-1} : new int[]{0, 1, 2, 3};
+            for (Map.Entry<String, Path> trajectory : trajectories.entrySet()) {
+                for (int segment : segments) {
+                    int rowId = rowForSegment(rows, trajectory.getKey(), segment).get("rowId").getAsInt();
+                    Map<Integer, Long> actual = columnCounts(matrix, rowId);
+                    Map<Integer, Long> expected = expectedColumnCounts(
+                            expectedTokenCounts(trajectory.getValue(), segment), tokens);
+                    assertEquals("counts differ for " + trajectory.getKey() + " " + mode
+                            + " segment " + segment, expected, actual);
+                    for (long count : expected.values())
+                        if (count > 1)
+                            expectedCountAboveOne = true;
+                    for (long count : actual.values())
+                        if (count > 1)
+                            actualCountAboveOne = true;
+                }
+            }
+        }
+        assertTrue("fixture must contain a token counted more than once", expectedCountAboveOne);
+        assertTrue("matrix must contain a count above one, or an all-ones writer would pass",
+                actualCountAboveOne);
+    }
+
+    /**
+     * Board states whose first state already repeats a token ({@code .board.red} occurs twice) and whose repeated
+     * values accumulate across states, so both the full row and every cumulative segment row contain counts above one.
+     */
+    private static List<JsonObject> repeatedBoardStates(int n) {
+        List<JsonObject> states = new ArrayList<>();
+        for (int step = 0; step < n; step++) {
+            JsonObject state = new JsonObject();
+            JsonArray board = new JsonArray();
+            board.add("red");
+            board.add(step % 2 == 0 ? "red" : "blue");
+            state.add("board", board);
+            state.addProperty("moves", 1 + step % 3);
+            states.add(state);
+        }
+        return states;
+    }
+
+    /** Row {@code rowId} of a matrix as 1-based column to count; missing columns are absent. */
+    private static Map<Integer, Long> columnCounts(Matrix matrix, int rowId) {
+        Map<Integer, Long> counts = new TreeMap<>();
+        for (long[] value : matrix.values)
+            if (value[0] == rowId + 1)
+                counts.put((int) value[1], value[2]);
+        return counts;
+    }
+
+    /** Token counts mapped to 1-based columns through {@code tokens.json}; zero counts stay absent. */
+    private static Map<Integer, Long> expectedColumnCounts(Map<String, Integer> counts, JsonArray tokens) {
+        Map<Integer, Long> expected = new TreeMap<>();
+        for (int i = 0; i < tokens.size(); i++) {
+            Integer count = counts.get(tokens.get(i).getAsString());
+            if (count != null && count > 0)
+                expected.put(i + 1, count.longValue());
+        }
+        return expected;
+    }
+
+    /** Tokenizer counts for the full trajectory ({@code segment < 0}) or its first {@code (segment + 1) / 4} states. */
+    private static Map<String, Integer> expectedTokenCounts(Path trajectoryFile, int segment) {
+        TrajectoryJsonlReader.Trajectory trajectory = TrajectoryJsonlReader.read(trajectoryFile);
+        TokenizeOptions options = TokenizeOptionsJson.fromJson(
+                trajectory.header().tokenizer().getAsJsonObject("options"));
+        int n = trajectory.states().size();
+        int end = segment < 0 ? n : (int) (((long) (segment + 1) * n) / 4);
+        List<JsonElement> states = new ArrayList<>();
+        for (int i = 0; i < end; i++)
+            states.add(trajectory.states().get(i).state());
+        return Tokenizer.tokenizeTrajectory(states, options);
+    }
+
     private static int expectedNonZero(Path trajectoryFile, int segment, Set<String> columns) {
         TrajectoryJsonlReader.Trajectory trajectory = TrajectoryJsonlReader.read(trajectoryFile);
         TokenizeOptions options = TokenizeOptionsJson.fromJson(
