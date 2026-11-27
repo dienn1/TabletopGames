@@ -200,6 +200,22 @@ public class JSONBagTrajectoryListenerTest {
     }
 
     @Test
+    public void refusesExistingPartFile() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        Path part = partOf(trajectoryFile);
+        Files.writeString(part, "stale content\n");
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> startedListener(game, trajectoryFile));
+        assertTrue(e.getMessage(), e.getMessage().contains("part"));
+        assertTrue(e.getMessage(), e.getMessage().contains("already exists"));
+        assertEquals("an existing .part must be left untouched", "stale content\n",
+                Files.readString(part));
+        assertFalse(Files.exists(trajectoryFile));
+    }
+
+    @Test
     public void turnOverBeforeAboutToStartThrowsAndCreatesNothing() throws IOException {
         Game game = newConnect4();
         Path trajectoryFile = newOutputFile();

@@ -1,5 +1,6 @@
 package evaluation.jsonBag;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -7,14 +8,16 @@ import com.google.gson.JsonSyntaxException;
 import players.jsonBagPlayers.TokenizeOptions;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The trajectories of one game directory, paired with their split assignment and validated against the
@@ -56,6 +59,7 @@ final class JSONBagTrajectoryCorpus {
             throw new IllegalArgumentException("Unsupported splits format '" + format + "', expected "
                     + SPLITS_FORMAT);
         String game = requireNonEmptyString(splits, "game");
+        Set<Long> reservedTestSeeds = readReservedTestSeeds(splits);
         JsonElement trajectoriesElement = splits.get("trajectories");
         if (trajectoriesElement == null || !trajectoriesElement.isJsonObject()
                 || trajectoriesElement.getAsJsonObject().size() == 0)
@@ -63,6 +67,7 @@ final class JSONBagTrajectoryCorpus {
 
         Path trajectoriesDir = gameDir.resolve("trajectories");
         List<Entry> entries = new ArrayList<>();
+        Set<Long> testSeedsSeen = new LinkedHashSet<>();
         String tokenizerKey = null;
         JsonObject tokenizer = null;
         TokenizeOptions options = null;
@@ -108,8 +113,19 @@ final class JSONBagTrajectoryCorpus {
                 throw new IllegalArgumentException("Trajectory '" + trajectoryId + "' has nPlayers "
                         + header.nPlayers() + ", expected " + nPlayers);
 
+            if (reservedTestSeeds.contains(header.seed()) && split != SplitAssigner.Split.TEST)
+                throw new IllegalArgumentException("Trajectory '" + trajectoryId + "' uses reserved test seed "
+                        + header.seed() + " but its split is '" + splitName + "'");
+            if (split == SplitAssigner.Split.TEST)
+                testSeedsSeen.add(header.seed());
+
             entries.add(new Entry(trajectoryId, split, trajectory));
         }
+
+        for (Long reservedSeed : reservedTestSeeds)
+            if (!testSeedsSeen.contains(reservedSeed))
+                throw new IllegalArgumentException("Reserved test seed " + reservedSeed
+                        + " has no trajectory with the test split");
 
         return new JSONBagTrajectoryCorpus(game, nPlayers, tokenizer, options, entries);
     }
@@ -135,7 +151,7 @@ final class JSONBagTrajectoryCorpus {
     }
 
     private static SplitAssigner.Split parseSplit(String trajectoryId, String splitName) {
-        switch (splitName.toLowerCase(Locale.ROOT)) {
+        switch (splitName) {
             case "train":
                 return SplitAssigner.Split.TRAIN;
             case "validation":
@@ -144,8 +160,36 @@ final class JSONBagTrajectoryCorpus {
                 return SplitAssigner.Split.TEST;
             default:
                 throw new IllegalArgumentException("Unknown split '" + splitName
-                        + "' for trajectory '" + trajectoryId + "'");
+                        + "' for trajectory '" + trajectoryId
+                        + "'; split tokens must be 'train', 'validation' or 'test' in lowercase");
         }
+    }
+
+    private static Set<Long> readReservedTestSeeds(JsonObject splits) {
+        JsonElement element = splits.get("reservedTestSeeds");
+        if (element == null || element.isJsonNull())
+            throw new IllegalArgumentException("Missing splits field 'reservedTestSeeds'");
+        if (!element.isJsonArray())
+            throw new IllegalArgumentException("splits field 'reservedTestSeeds' must be an array of integers");
+
+        JsonArray array = element.getAsJsonArray();
+        Set<Long> seeds = new LinkedHashSet<>();
+        for (int index = 0; index < array.size(); index++) {
+            JsonElement entry = array.get(index);
+            if (entry == null || !entry.isJsonPrimitive() || !entry.getAsJsonPrimitive().isNumber())
+                throw new IllegalArgumentException("reservedTestSeeds entry " + index
+                        + " is not an integer");
+            long seed;
+            try {
+                seed = new BigDecimal(entry.getAsString()).longValueExact();
+            } catch (ArithmeticException | NumberFormatException e) {
+                throw new IllegalArgumentException("reservedTestSeeds entry " + index
+                        + " is not an integer, got " + entry.getAsString(), e);
+            }
+            if (!seeds.add(seed))
+                throw new IllegalArgumentException("reservedTestSeeds contains duplicate seed " + seed);
+        }
+        return seeds;
     }
 
     static JsonObject readObject(Path path) {

@@ -296,6 +296,16 @@ class FullSelectionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reserved test split"):
             self.select_full(input_dir=root)
 
+    def test_rejectsMissingMatrixMetaFormat(self):
+        root = write_matrix_fixture(self.tmp / "missing-format")
+        meta_path = root / "matrix-meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        del meta["format"]
+        meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "Unsupported matrix metadata format"):
+            self.select_full(input_dir=root)
+
 
 class SegmentedSelectionTest(unittest.TestCase):
 

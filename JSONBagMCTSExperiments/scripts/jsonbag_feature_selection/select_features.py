@@ -122,7 +122,7 @@ def _load_matrix_data(input_dir, mode):
 
     if not isinstance(meta, dict):
         raise ValueError("matrix-meta.json must contain a JSON object")
-    if meta.get("format", META_FORMAT) != META_FORMAT:
+    if meta.get("format") != META_FORMAT:
         raise ValueError("Unsupported matrix metadata format: %r" % (meta.get("format"),))
     if meta.get("mode") != mode:
         raise ValueError("matrix-meta.json mode is %r but the %s selector needs %r"

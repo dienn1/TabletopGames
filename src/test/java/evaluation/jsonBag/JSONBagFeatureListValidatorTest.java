@@ -44,6 +44,7 @@ public class JSONBagFeatureListValidatorTest {
         tokensPath = matrixDir.resolve("tokens.json");
         Files.writeString(matrixPath, MATRIX_BODY, StandardCharsets.UTF_8);
         Files.writeString(tokensPath, "[\"a\",\"b\",\"c\"]", StandardCharsets.UTF_8);
+        writeMatrixMeta("full");
 
         featuresFile = gameDir.resolve("features/features-top500.json");
         reportFile = gameDir.resolve("features/selection-report-top500.json");
@@ -62,12 +63,28 @@ public class JSONBagFeatureListValidatorTest {
         }
     }
 
+    private void writeMatrixMeta(String mode) {
+        JsonObject meta = new JsonObject();
+        meta.addProperty("format", JSONBagFeatureMatrixBuilder.META_FORMAT);
+        meta.addProperty("mode", mode);
+        try {
+            Files.writeString(matrixPath.getParent().resolve("matrix-meta.json"), meta.toString(),
+                    StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private void writeReport(String matrixSha, String tokensSha, int nPlayers) {
+        writeReport(matrixSha, tokensSha, nPlayers, "full");
+    }
+
+    private void writeReport(String matrixSha, String tokensSha, int nPlayers, String mode) {
         JsonObject report = new JsonObject();
         report.addProperty("inputDir", gameDir.resolve("features/full").toString());
         report.addProperty("matrixPath", "full/matrix.mtx");
         report.addProperty("tokensPath", "full/tokens.json");
-        report.addProperty("mode", "full");
+        report.addProperty("mode", mode);
         report.addProperty("nPlayers", nPlayers);
         report.addProperty("k", 500);
         report.addProperty("selectedCount", 2);
@@ -159,5 +176,22 @@ public class JSONBagFeatureListValidatorTest {
         PipelineJson.writeAtomic(reportFile, report);
 
         assertRejected("tokensPath");
+    }
+
+    @Test
+    public void rejectsReportModeThatDoesNotMatchMatrixMeta() {
+        writeMatrixMeta("seg4");
+        writeReport(PipelineJson.sha256(matrixPath), PipelineJson.sha256(tokensPath), 2, "full");
+        writeFeatures("a");
+
+        assertRejected("mode", "full", "seg4");
+    }
+
+    @Test
+    public void rejectsUnknownReportMode() {
+        writeReport(PipelineJson.sha256(matrixPath), PipelineJson.sha256(tokensPath), 2, "holdout");
+        writeFeatures("a");
+
+        assertRejected("mode", "holdout", "full", "seg4");
     }
 }

@@ -51,14 +51,16 @@ public final class JSONBagFeatureListValidator {
         // The report's required fields are checked before any prototype is read, so an incomplete report fails
         // with the field name rather than with a prototype symptom.
         String mode = requireString(report, "mode", reportFile);
+        if (!"full".equals(mode) && !"seg4".equals(mode))
+            throw new IllegalArgumentException("Selection report field 'mode' must be 'full' or 'seg4', got '"
+                    + mode + "': " + reportFile);
         int nPlayers = requirePlayerCount(report, reportFile);
         Path matrixPath = resolveReportPath(report, "matrixPath", reportFile);
         Path tokensPath = resolveReportPath(report, "tokensPath", reportFile);
         String matrixSha256 = requireString(report, "matrixSha256", reportFile);
         String tokensSha256 = requireString(report, "tokensSha256", reportFile);
-        if (mode.isBlank())
-            throw new IllegalArgumentException("Selection report field 'mode' is blank: " + reportFile);
 
+        verifyMatrixMetaMode(matrixPath, mode);
         List<String> tokens = readFeatureList(featuresFile);
 
         verifyHash("matrixSha256", matrixPath, matrixSha256, reportFile);
@@ -154,6 +156,25 @@ public final class JSONBagFeatureListValidator {
             path = parent.resolve(path);
         }
         return path;
+    }
+
+    private static void verifyMatrixMetaMode(Path matrixPath, String mode) {
+        Path matrixDir = matrixPath.getParent();
+        if (matrixDir == null)
+            throw new IllegalArgumentException("Selection report matrixPath " + matrixPath
+                    + " has no parent directory to hold matrix-meta.json");
+        Path metaPath = matrixDir.resolve("matrix-meta.json");
+        if (!Files.isRegularFile(metaPath))
+            throw new IllegalArgumentException("Missing matrix metadata next to the report's matrixPath: "
+                    + metaPath);
+        JsonObject meta = JSONBagTrajectoryCorpus.readObject(metaPath);
+        JsonElement metaMode = meta.get("mode");
+        if (metaMode == null || metaMode.isJsonNull() || !metaMode.isJsonPrimitive()
+                || !metaMode.getAsJsonPrimitive().isString())
+            throw new IllegalArgumentException("matrix-meta.json is missing a string 'mode': " + metaPath);
+        if (!mode.equals(metaMode.getAsString()))
+            throw new IllegalArgumentException("selection report mode '" + mode
+                    + "' does not match matrix-meta.json mode '" + metaMode.getAsString() + "': " + metaPath);
     }
 
     private static int requirePlayerCount(JsonObject report, Path reportFile) {

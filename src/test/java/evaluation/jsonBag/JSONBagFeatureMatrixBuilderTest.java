@@ -44,6 +44,7 @@ public class JSONBagFeatureMatrixBuilderTest {
 
     private Path gameDir;
     private final Map<String, String> splitAssignments = new LinkedHashMap<>();
+    private final Map<String, Long> trajectorySeeds = new LinkedHashMap<>();
 
     @Before
     public void setup() throws IOException {
@@ -128,6 +129,7 @@ public class JSONBagFeatureMatrixBuilderTest {
             throw new IllegalStateException(e);
         }
         splitAssignments.put(id, split);
+        trajectorySeeds.put(id, seed);
         return file;
     }
 
@@ -180,6 +182,15 @@ public class JSONBagFeatureMatrixBuilderTest {
         json.addProperty("format", "jsonbag-splits/1");
         json.addProperty("campaign", CAMPAIGN);
         json.addProperty("game", GAME);
+        List<Long> reservedSeeds = new ArrayList<>();
+        splitAssignments.forEach((id, split) -> {
+            if ("test".equals(split))
+                reservedSeeds.add(trajectorySeeds.get(id));
+        });
+        reservedSeeds.sort(Long::compareTo);
+        JsonArray reserved = new JsonArray();
+        reservedSeeds.forEach(reserved::add);
+        json.add("reservedTestSeeds", reserved);
         JsonObject trajectories = new JsonObject();
         splitAssignments.forEach(trajectories::addProperty);
         json.add("trajectories", trajectories);

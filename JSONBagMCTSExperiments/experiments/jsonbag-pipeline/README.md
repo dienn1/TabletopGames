@@ -10,8 +10,9 @@ campaign `pilot`, game `Connect4`, 2 players, seeds 101–110, one game per seed
 the real campaign must point at the selected-V descriptor for the game.
 
 Everything generated lands under `JSONBagMCTSExperiments/experiments/jsonbag-pipeline/pilot/Connect4/`
-and stays untracked. Only this README, the campaign config and `JSONBagMCTSExperiments/README.md` are
-committed.
+and stays untracked. The committed inputs are the campaign config, this README,
+`JSONBagMCTSExperiments/README.md` and the feature-selection script with its requirements and tests;
+they are listed under "Expected staged files" below.
 
 ## Commands (run from the TAG repository root)
 
@@ -66,9 +67,12 @@ git status --short Experiments/                                      # expected:
 
 ```
 JSONBagMCTSExperiments/
-  configs/jsonbag-pipeline/pilot-connect4.json      committed
-  experiments/jsonbag-pipeline/README.md            committed (this file)
-  README.md                                         committed
+  README.md                                                                    committed
+  configs/jsonbag-pipeline/pilot-connect4.json                                 committed
+  experiments/jsonbag-pipeline/README.md                                       committed (this file)
+  scripts/jsonbag_feature_selection/select_features.py                         committed
+  scripts/jsonbag_feature_selection/requirements-feature-selection.txt         committed
+  scripts/jsonbag_feature_selection/tests/test_select_features.py              committed
 ```
 
 ## Generated (untracked) run root

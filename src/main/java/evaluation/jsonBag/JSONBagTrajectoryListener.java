@@ -97,12 +97,14 @@ public class JSONBagTrajectoryListener implements IGameListener {
         if (Files.exists(finalFile))
             throw new IllegalStateException("Trajectory file already exists: " + finalFile);
         part = finalFile.resolveSibling(finalFile.getFileName() + ".part");
+        if (Files.exists(part))
+            throw new IllegalStateException("Trajectory part file already exists: " + part);
         try {
             Path parent = finalFile.toAbsolutePath().getParent();
             if (parent != null)
                 Files.createDirectories(parent);
             writer = Files.newBufferedWriter(part, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
         } catch (IOException e) {
             throw new IllegalStateException("Could not open trajectory part file " + part, e);
         }
