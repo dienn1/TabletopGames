@@ -30,6 +30,12 @@ import java.util.List;
 public final class PipelineJson {
 
     public static final Gson COMPACT = new GsonBuilder().disableHtmlEscaping().create();
+    /**
+     * Same shape as {@link #COMPACT}, but keeps explicit JSON nulls. Only the trajectory header uses this:
+     * its frozen contract carries {@code code.jarSha256} as null when no jar exists, while state records must
+     * stay free of null padding.
+     */
+    public static final Gson COMPACT_NULLS = new GsonBuilder().disableHtmlEscaping().serializeNulls().create();
     public static final Gson PRETTY = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
 
     private PipelineJson() {

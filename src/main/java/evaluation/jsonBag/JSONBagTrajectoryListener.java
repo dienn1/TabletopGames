@@ -1,5 +1,6 @@
 package evaluation.jsonBag;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
@@ -106,7 +107,7 @@ public class JSONBagTrajectoryListener implements IGameListener {
             throw new IllegalStateException("Could not open trajectory part file " + part, e);
         }
 
-        writeRecord(header(state));
+        writeRecord(header(state), PipelineJson.COMPACT_NULLS);
         writeRecord(stateRecord(state, 0, "ABOUT_TO_START", -1));
         stateCount = 1;
         nextStep = 1;
@@ -253,10 +254,14 @@ public class JSONBagTrajectoryListener implements IGameListener {
     }
 
     private void writeRecord(JsonObject record) {
+        writeRecord(record, PipelineJson.COMPACT);
+    }
+
+    private void writeRecord(JsonObject record, Gson gson) {
         if (writer == null)
             throw new IllegalStateException("Trajectory writer is not open for " + context.trajectoryId());
         try {
-            writer.write(PipelineJson.COMPACT.toJson(record));
+            writer.write(gson.toJson(record));
             writer.newLine();
             writer.flush();
         } catch (IOException e) {

@@ -2,6 +2,7 @@ package evaluation.jsonBag;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import evaluation.metrics.Event;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -191,6 +192,38 @@ public class JSONBagTrajectoryRunnerTest {
                 .getAsJsonArray("trajectories").get(0).getAsJsonObject();
         assertEquals("failed", entry.get("status").getAsString());
         assertTrue(trajectoryFiles(gameDir).isEmpty());
+    }
+
+    @Test
+    public void startedTrajectoryWithoutGameOverFailsAndLeavesPart() throws IOException {
+        Path root = outputRoot();
+        CampaignConfig config = CampaignConfig.load(writeConfig("Connect4", root));
+        Path gameDir = gameDir(root, "Connect4");
+        Path trajectories = gameDir.resolve("trajectories");
+
+        // Emit only the opening event: the listener opens the .part, then the game returns without GAME_OVER.
+        // The post-run "final file exists and no .part remains" guard is what must reject this trajectory.
+        JSONBagTrajectoryRunner.GameRunner startOnly = (game, listener) -> listener.onEvent(
+                Event.createEvent(Event.GameEvent.ABOUT_TO_START, game.getGameState()));
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> JSONBagTrajectoryRunner.run(config, SplitAssigner.assign(CAMPAIGN, SEEDS), null,
+                        startOnly));
+        assertTrue(e.getMessage(), e.getMessage().contains("did not complete"));
+
+        String id = trajectoryId("Connect4", SEEDS.get(0), 1);
+        Path finalFile = trajectories.resolve(id + ".jsonl");
+        Path part = finalFile.resolveSibling(finalFile.getFileName() + ".part");
+        assertFalse("a trajectory that never reached GAME_OVER must not look complete",
+                Files.exists(finalFile));
+        assertTrue("the started trajectory must stay diagnosable as a .part", Files.exists(part));
+        assertEquals("header and initial state must have been written to the .part",
+                2, PipelineJson.readJsonLines(part).size());
+
+        JsonObject entry = jsonFile(gameDir.resolve("manifest.json"))
+                .getAsJsonArray("trajectories").get(0).getAsJsonObject();
+        assertEquals("failed", entry.get("status").getAsString());
+        assertTrue(entry.has("error"));
     }
 
     @Test

@@ -46,6 +46,15 @@ public final class JSONBagTrajectoryRunner {
 
     static void run(CampaignConfig config, Map<Long, SplitAssigner.Split> splitOverride,
                     BiFunction<Long, Integer, TrajectoryContext> contextFactory) {
+        run(config, splitOverride, contextFactory, null);
+    }
+
+    /**
+     * Seam for tests: {@code gameRunner} replaces the default {@code reset/run/report} sequence. A null
+     * {@code gameRunner} keeps the production behaviour.
+     */
+    static void run(CampaignConfig config, Map<Long, SplitAssigner.Split> splitOverride,
+                    BiFunction<Long, Integer, TrajectoryContext> contextFactory, GameRunner gameRunner) {
         Map<Long, SplitAssigner.Split> splits = splitOverride == null
                 ? SplitAssigner.assign(config.campaign(), config.seeds())
                 : splitOverride;
@@ -95,7 +104,7 @@ public final class JSONBagTrajectoryRunner {
 
                 JsonObject entry = manifestEntry(context, split);
                 try {
-                    runGame(config, context, base);
+                    runGame(config, context, base, gameRunner);
                     Path finalFile = context.trajectoryFile();
                     Path part = finalFile.resolveSibling(finalFile.getFileName() + ".part");
                     if (!Files.isRegularFile(finalFile) || Files.exists(part))
@@ -152,7 +161,8 @@ public final class JSONBagTrajectoryRunner {
         return tokenizer;
     }
 
-    private static void runGame(CampaignConfig config, TrajectoryContext context, AbstractPlayer base) {
+    private static void runGame(CampaignConfig config, TrajectoryContext context, AbstractPlayer base,
+                                GameRunner gameRunner) {
         Game game = config.game().createGameInstance(config.nPlayers(), context.seed());
         List<AbstractPlayer> seats = new ArrayList<>();
         for (int seat = 0; seat < config.nPlayers(); seat++)
@@ -160,10 +170,15 @@ public final class JSONBagTrajectoryRunner {
 
         JSONBagTrajectoryListener listener = new JSONBagTrajectoryListener(context);
         game.addListener(listener);
-        game.reset(seats, context.seed());
+        GameRunner runner = gameRunner != null
+                ? gameRunner
+                : (g, l) -> {
+                    g.reset(seats, context.seed());
+                    g.run();
+                    l.report();
+                };
         try {
-            game.run();
-            listener.report();
+            runner.run(game, listener);
         } catch (RuntimeException | Error e) {
             try {
                 listener.report();
@@ -172,6 +187,15 @@ public final class JSONBagTrajectoryRunner {
             }
             throw e;
         }
+    }
+
+    /**
+     * Runs one game against the listener. Production code uses the default that resets the seats, plays the
+     * game and reports; tests substitute a runner to stop before {@code GAME_OVER}.
+     */
+    @FunctionalInterface
+    interface GameRunner {
+        void run(Game game, JSONBagTrajectoryListener listener);
     }
 
     private static JsonObject newManifest(CampaignConfig config, String gameName, String descriptorSha256,

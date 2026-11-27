@@ -171,6 +171,51 @@ public class JSONBagTrajectoryListenerTest {
     }
 
     @Test
+    public void headerHasExplicitNullJarShaWhenAbsent() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        startedListener(game, trajectoryFile);
+
+        JsonObject header = records(partOf(trajectoryFile)).get(0);
+        JsonObject code = header.getAsJsonObject("code");
+        assertEquals(COMMIT, code.get("commit").getAsString());
+        assertTrue("the frozen header contract always carries jarSha256", code.has("jarSha256"));
+        assertTrue("jarSha256 must be explicit JSON null when no jar exists",
+                code.get("jarSha256").isJsonNull());
+    }
+
+    @Test
+    public void refusesExistingFinalFile() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        Files.writeString(trajectoryFile, "existing\n");
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> startedListener(game, trajectoryFile));
+        assertTrue(e.getMessage(), e.getMessage().contains("already exists"));
+        assertEquals("an existing final file must be left untouched", "existing\n",
+                Files.readString(trajectoryFile));
+        assertFalse("no .part may be opened over an existing final file",
+                Files.exists(partOf(trajectoryFile)));
+    }
+
+    @Test
+    public void turnOverBeforeAboutToStartThrowsAndCreatesNothing() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = newListener(trajectoryFile);
+        listener.setGame(game);
+
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> listener.onEvent(Event.createEvent(Event.GameEvent.TURN_OVER, game.getGameState(), 0)));
+        assertTrue(e.getMessage(), e.getMessage().contains(TRAJECTORY_ID));
+        assertTrue(e.getMessage(), e.getMessage().contains("before ABOUT_TO_START"));
+        assertFalse("no .part may exist when the writer was never opened",
+                Files.exists(partOf(trajectoryFile)));
+        assertFalse(Files.exists(trajectoryFile));
+    }
+
+    @Test
     public void initialStateRecordIsAboutToStartWithConnect4Container() throws IOException {
         Game game = newConnect4();
         Path trajectoryFile = newOutputFile();
