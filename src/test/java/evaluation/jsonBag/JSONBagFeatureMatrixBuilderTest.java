@@ -1009,7 +1009,7 @@ public class JSONBagFeatureMatrixBuilderTest {
         for (String mode : List.of("full", "seg4")) {
             Path dir = gameDir.resolve("features/" + mode);
             JsonObject meta = readMeta(dir);
-            assertEquals(Set.of("format", "game", "nPlayers", "mode", "tokenizer", "rows", "columns",
+            assertEquals(Set.of("format", "game", "nPlayers", "mode", "sampling", "tokenizer", "rows", "columns",
                             "splitCounts", "classCounts", "excluded", "prunedNotInPrototype", "outputs"),
                     meta.keySet());
             JsonObject outputs = meta.getAsJsonObject("outputs");

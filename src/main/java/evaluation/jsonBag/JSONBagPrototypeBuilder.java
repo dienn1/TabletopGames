@@ -32,13 +32,21 @@ public final class JSONBagPrototypeBuilder {
     }
 
     public static void main(String[] args) {
-        if (args.length != 1)
-            throw new IllegalArgumentException("usage: JSONBagPrototypeBuilder <gameDir>");
-        build(Path.of(args[0]));
+        if (args.length < 1)
+            throw new IllegalArgumentException("usage: JSONBagPrototypeBuilder <gameDir> "
+                    + "[--sampling full|interval|random] [--out <dir>] [--seed <text>]");
+        TrajectorySampling.Options options = TrajectorySampling.Options.parse(args, 1);
+        build(Path.of(args[0]), options);
     }
 
     public static void build(Path gameDir) {
+        build(gameDir, new TrajectorySampling.Options(null, null, null, null));
+    }
+
+    public static void build(Path gameDir, TrajectorySampling.Options options) {
         JSONBagTrajectoryCorpus corpus = JSONBagTrajectoryCorpus.load(gameDir);
+        Path prototypesDir = prototypeTarget(gameDir, options);
+        TrajectorySampling.Mode mode = options.mode();
 
         List<TreeMap<String, Integer>> prototypes = new ArrayList<>();
         List<SeatManifest> seats = new ArrayList<>();
@@ -51,9 +59,11 @@ public final class JSONBagPrototypeBuilder {
                 if (!WIN_GAME.equals(entry.trajectory().footer().results().get(seat)))
                     continue;
                 sourceIds.add(entry.trajectoryId());
+                List<TrajectoryJsonlReader.State> states = entry.trajectory().states();
+                List<TrajectoryJsonlReader.State> contributing = TrajectorySampling.filter(
+                        states, corpus.nPlayers(), mode, entry.trajectoryId(), options.seedText());
                 Map<String, Integer> bag = Tokenizer.tokenizeTrajectory(
-                        entry.trajectory().states().stream()
-                                .map(TrajectoryJsonlReader.State::state).toList(),
+                        contributing.stream().map(TrajectoryJsonlReader.State::state).toList(),
                         corpus.options());
                 for (Map.Entry<String, Integer> token : bag.entrySet())
                     prototype.merge(token.getKey(), token.getValue(), Integer::sum);
@@ -68,7 +78,6 @@ public final class JSONBagPrototypeBuilder {
             seats.add(new SeatManifest(seat, prototype, sourceIds));
         }
 
-        Path prototypesDir = gameDir.resolve("prototypes");
         for (SeatManifest seat : seats)
             writePrototype(prototypesDir.resolve("full_prototype" + seat.seat + ".json"), seat.prototype);
 
@@ -76,6 +85,8 @@ public final class JSONBagPrototypeBuilder {
         manifest.addProperty("format", MANIFEST_FORMAT);
         manifest.addProperty("game", corpus.game());
         manifest.addProperty("nPlayers", corpus.nPlayers());
+        manifest.addProperty("sampling", mode == null ? "legacy" : mode.name().toLowerCase(java.util.Locale.ROOT));
+        manifest.addProperty("randomSeedSource", "sha256(trajectoryId)[0..16]");
         manifest.add("tokenizer", corpus.tokenizer());
 
         JsonArray seatArray = new JsonArray();
@@ -92,7 +103,18 @@ public final class JSONBagPrototypeBuilder {
             seatArray.add(entry);
         }
         manifest.add("seats", seatArray);
-        PipelineJson.writeAtomic(gameDir.resolve("prototype-manifest.json"), manifest);
+        Path manifestPath = options.mode() == null && options.out() == null
+                ? gameDir.resolve("prototype-manifest.json")
+                : prototypesDir.resolve("prototype-manifest.json");
+        PipelineJson.writeAtomic(manifestPath, manifest);
+    }
+
+    private static Path prototypeTarget(Path gameDir, TrajectorySampling.Options options) {
+        if (options.out() != null)
+            return options.out();
+        if (options.mode() == null)
+            return gameDir.resolve("prototypes");
+        return gameDir.resolve("prototypes").resolve(options.mode().name().toLowerCase(java.util.Locale.ROOT));
     }
 
     private static void writePrototype(Path path, TreeMap<String, Integer> prototype) {
