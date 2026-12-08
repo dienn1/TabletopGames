@@ -9,6 +9,18 @@ import java.util.*;
 
 public class JSONBagOSLAPlayer extends AbstractPlayer {
 
+    /** Decisions where the filtered bag shared no token with any prototype, and the choice was arbitrary. */
+    private static final java.util.concurrent.atomic.AtomicLong DEGENERATE_DECISIONS =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    public static long degenerateDecisions() {
+        return DEGENERATE_DECISIONS.get();
+    }
+
+    public static void resetDegenerateDecisions() {
+        DEGENERATE_DECISIONS.set(0);
+    }
+
     JSONBagHeuristic heuristic;
     int currentTurnCount = 0;
     int currentRoundCount = 0;
@@ -54,6 +66,7 @@ public class JSONBagOSLAPlayer extends AbstractPlayer {
 
         double maxQ = Double.NEGATIVE_INFINITY;
         AbstractAction bestAction = null;
+        int unranked = 0;
         double[] valState = new double[actions.size()];
         int playerID = gs.getCurrentPlayer();
 
@@ -62,16 +75,38 @@ public class JSONBagOSLAPlayer extends AbstractPlayer {
             AbstractGameState gsCopy = gs.copy();
             rollNextGameState(gsCopy, action.copy());
 
-            // JSON-bag eval here
-            valState[actionIndex] = heuristic.evaluateState(gsCopy, playerID);
+            // JSON-bag eval here. A filtered bag can share no token at all with the prototypes - typically on the
+            // first decision, when a top-100 list selected only tokens that need a played card. The value function
+            // is then undefined for that action; it carries no information, so the action takes no part in the
+            // ranking instead of aborting the game.
+            double q;
+            try {
+                q = heuristic.evaluateState(gsCopy, playerID);
+            } catch (IllegalStateException degenerate) {
+                if (degenerate.getMessage() == null
+                        || !degenerate.getMessage().startsWith("JSON-Bag value function is degenerate"))
+                    throw degenerate;
+                if (DEGENERATE_DECISIONS.get() == 0 && unranked == 0)
+                    System.out.println("WARNING: JSON-Bag value function has no information for an action (empty "
+                            + "filtered bag); falling back to an unranked choice. " + degenerate.getMessage());
+                unranked++;
+                q = Double.NaN;
+            }
+            valState[actionIndex] = q;
 
 //            double Q = noise(valState[actionIndex], getParameters().noiseEpsilon, rnd.nextDouble());
-            double Q = valState[actionIndex];
+            double Q = q;
 
-            if (Q > maxQ || bestAction == null) {
+            if (!Double.isNaN(Q) && (Q > maxQ || bestAction == null)) {
                 maxQ = Q;
                 bestAction = action;
             }
+        }
+
+        if (bestAction == null) {
+            // Every action was unranked: no information at all, so the choice is arbitrary.
+            DEGENERATE_DECISIONS.incrementAndGet();
+            bestAction = actions.get(0);
         }
 
         return bestAction;

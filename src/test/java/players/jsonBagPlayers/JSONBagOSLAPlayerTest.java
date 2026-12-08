@@ -71,6 +71,46 @@ public class JSONBagOSLAPlayerTest {
         }
     }
 
+    /** Always reports that the filtered bag shares nothing with the prototypes, as on a first decision. */
+    static class DegenerateHeuristic extends JSONBagHeuristic {
+        DegenerateHeuristic() {
+            super(Arrays.asList(new HashMap<>(), new HashMap<>()));
+        }
+
+        @Override
+        public double evaluateState(AbstractGameState gs, int playerId) {
+            throw new IllegalStateException("JSON-Bag value function is degenerate: every prototype is at maximal "
+                    + "Jensen-Shannon distance from the current bag");
+        }
+
+        @Override
+        public JSONBagHeuristic copyHeuristic() {
+            return new DegenerateHeuristic();
+        }
+    }
+
+    @Test
+    public void aBagWithNoInformationPicksAnArbitraryActionInsteadOfAborting() {
+        Game game = GameType.DotsAndBoxes.createGameInstance(2, 99L,
+                GameType.DotsAndBoxes.createParameters(99L));
+        AbstractGameState state = game.getGameState();
+        AbstractForwardModel forwardModel = game.getForwardModel();
+        List<AbstractAction> actions = forwardModel.computeAvailableActions(state);
+
+        JSONBagOSLAPlayer player = new JSONBagOSLAPlayer(prototypesFor(GameType.DotsAndBoxes, 2, 99L),
+                Collections.emptyList(), new Random(31));
+        player.heuristic = new DegenerateHeuristic();
+        player.setForwardModel(forwardModel);
+        player.initializePlayer(state);
+
+        JSONBagOSLAPlayer.resetDegenerateDecisions();
+        AbstractAction chosen = player._getAction(state.copy(), new ArrayList<>(actions));
+
+        assertNotNull("a degenerate bag must still produce an action", chosen);
+        assertEquals("every action is unranked, so the counter records the decision", 1,
+                JSONBagOSLAPlayer.degenerateDecisions());
+    }
+
     @Test
     public void picksTheActionWithTheHighestEvaluatedValue() {
         Game game = GameType.DotsAndBoxes.createGameInstance(2, 99L,
