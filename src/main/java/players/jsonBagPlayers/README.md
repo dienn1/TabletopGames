@@ -75,7 +75,7 @@ public class CantStopGameStateContainer extends AbstractGameStateContainer {
 
 What to include: decks, hands, counters, board occupancy, scores, and phase flags that describe the position.
 
-What to leave out: the game parameters, the action history, timers and the extended-sequence stack. The base class already excludes those, and repeating them adds tokens that say nothing about the position and cost time to serialise. `CatanGameStateContainer` shows both sides: it copies scores, resources, tokens, dev cards and the trade offer, while exchange rates, `developmentCardPlayed` and `nTradesThisTurn` are commented out.
+What to leave out: the game parameters, the action history, timers and the extended-sequence stack. The base class already excludes those, and repeating them adds tokens that say nothing about the position and cost time to serialise. `CatanGameStateContainer` leaves out `developmentCardPlayed` and `nTradesThisTurn`, but it does carry the board: one `TileView` per tile with the terrain, the production number, the robber and the owner of each vertex and edge.
 
 Any field of the container is tokenised, so the container is also your control over what the bag can see. If a field is needed by the game but not by the bag, leave it out.
 
@@ -99,6 +99,11 @@ java.lang.IllegalArgumentException: class games.uno.cards.UnoCard declares multi
 ```
 
 `Component` already declares `type`, so a subclass field of the same name cannot be serialised as well. The fork renames the subclass field instead of the parent: `UnoCard.type` became `unoCardType`, `DominionCard.type` became `cardType`, `Wonder7Card.type` became `buildingType`, `Dice.type` became `diceType`. Rename the subclass field and everything that reads it; do not add a Gson exclusion, because the parent's `type` is what tells the tokeniser whether a node is a card, deck or token.
+
+Two more things Gson will not save you from, both met in Catan:
+
+- **Cyclic object graphs.** `BoardNode` keeps maps of its neighbours and `GraphBoardWithEdges` keeps its nodes the same way, so serialising either follows references until the stack overflows. The component IDs that would let a reader rebuild the links are `transient`, so they never reach the JSON either. Project what the links carry instead: Catan writes one `TileView` per tile with the owner of each vertex and edge.
+- **`Counter` bounds become token frequencies.** A `Counter` serialises its `value`, `minimum` and `maximum`, and `TokenizeOptions.DEFAULT` counts a positive integer as that token's frequency. A default maximum of `Integer.MAX_VALUE` therefore adds two billion counts for a constant field and swamps every real token. Project counters to `int` with `getValue()`, as Catan's resources, piece counts, bank pool and exchange rates do.
 
 A quick check before going further:
 
