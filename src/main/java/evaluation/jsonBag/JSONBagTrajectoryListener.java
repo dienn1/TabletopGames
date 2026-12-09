@@ -67,6 +67,13 @@ public class JSONBagTrajectoryListener implements IGameListener {
             return;
         }
         if (event.type == Event.GameEvent.TURN_OVER) {
+            // A forward model may end a turn during setup - Uno plays a Skip, Reverse or
+            // Draw first card there. Game.run() emits ABOUT_TO_START after setup, so that
+            // marker arrives first. The state ABOUT_TO_START records already includes the
+            // effect, so the marker carries nothing the trajectory needs; drop it instead
+            // of rejecting a legal game.
+            if (writer == null)
+                return;
             onTurnOver(event.state, event.playerID);
             return;
         }

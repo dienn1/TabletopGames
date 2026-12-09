@@ -216,19 +216,41 @@ public class JSONBagTrajectoryListenerTest {
     }
 
     @Test
-    public void turnOverBeforeAboutToStartThrowsAndCreatesNothing() throws IOException {
+    public void turnOverBeforeAboutToStartIsIgnored() throws IOException {
+        Game game = newConnect4();
+        Path trajectoryFile = newOutputFile();
+        JSONBagTrajectoryListener listener = newListener(trajectoryFile);
+        listener.setGame(game);
+        game.addListener(listener);
+
+        // A game that resolves a turn during setup (Uno's first card) emits this first.
+        listener.onEvent(Event.createEvent(Event.GameEvent.TURN_OVER, game.getGameState(), 0));
+        assertFalse("nothing may be written before the game starts", Files.exists(trajectoryFile));
+        assertFalse("no .part may exist when the writer was never opened",
+                Files.exists(partOf(trajectoryFile)));
+
+        game.run();
+        listener.report();
+
+        List<JsonObject> states = stateRecords(trajectoryFile);
+        assertTrue("the trajectory must still hold the played game", states.size() > 2);
+        assertEquals("ABOUT_TO_START", states.get(0).get("event").getAsString());
+        assertEquals(0, states.get(0).get("step").getAsInt());
+        assertEquals("GAME_OVER", states.get(states.size() - 1).get("event").getAsString());
+    }
+
+    @Test
+    public void gameOverBeforeAboutToStartStillThrows() throws IOException {
         Game game = newConnect4();
         Path trajectoryFile = newOutputFile();
         JSONBagTrajectoryListener listener = newListener(trajectoryFile);
         listener.setGame(game);
 
         IllegalStateException e = assertThrows(IllegalStateException.class,
-                () -> listener.onEvent(Event.createEvent(Event.GameEvent.TURN_OVER, game.getGameState(), 0)));
-        assertTrue(e.getMessage(), e.getMessage().contains(TRAJECTORY_ID));
+                () -> listener.onEvent(Event.createEvent(Event.GameEvent.GAME_OVER, game.getGameState())));
         assertTrue(e.getMessage(), e.getMessage().contains("before ABOUT_TO_START"));
-        assertFalse("no .part may exist when the writer was never opened",
-                Files.exists(partOf(trajectoryFile)));
         assertFalse(Files.exists(trajectoryFile));
+        assertFalse(Files.exists(partOf(trajectoryFile)));
     }
 
     @Test

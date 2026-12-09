@@ -196,6 +196,10 @@ public class UnoForwardModel extends StandardForwardModel {
         }
 
         if (roundEnd) {
+            // End turn and reset skipTurn so _afterAction does not advance again and skip a player.
+            ugs.skipTurn = false;
+            endPlayerTurn(ugs, ugs.getNextPlayer());
+
             // Add up points
             UnoScoring scoring = ((UnoGameParameters) ugs.getGameParameters()).scoringMethod;
             switch (scoring) {
@@ -225,7 +229,7 @@ public class UnoForwardModel extends StandardForwardModel {
             // Reset cards for the new round
             setupRound(ugs);
 
-            return false;
+            return true;
         }
         return false;
     }
@@ -359,4 +363,3 @@ public class UnoForwardModel extends StandardForwardModel {
         return actions;
     }
 }
-
