@@ -56,7 +56,7 @@ public class JSONBagTrajectoryListenerTest {
     }
 
     private Path newOutputFile() throws IOException {
-        return temporaryFolder.newFolder("out").toPath().resolve(TRAJECTORY_ID + ".jsonl");
+        return temporaryFolder.newFolder("out").toPath().resolve(TRAJECTORY_ID + ".jsonl.gz");
     }
 
     private static Path partOf(Path trajectoryFile) {
@@ -89,6 +89,8 @@ public class JSONBagTrajectoryListenerTest {
     }
 
     private static List<JsonObject> records(Path path) {
+        if (path.getFileName().toString().endsWith(".part"))
+            return FlushedTrajectoryPart.records(path);
         return PipelineJson.readJsonLines(path);
     }
 
@@ -124,8 +126,8 @@ public class JSONBagTrajectoryListenerTest {
 
         Path part = partOf(trajectoryFile);
         assertTrue(Files.exists(part));
-        assertTrue(part.getFileName().toString().endsWith(".jsonl.part"));
-        assertFalse("final .jsonl must only appear on GAME_OVER", Files.exists(trajectoryFile));
+        assertTrue(part.getFileName().toString().endsWith(".jsonl.gz.part"));
+        assertFalse("final .jsonl.gz must only appear on GAME_OVER", Files.exists(trajectoryFile));
     }
 
     @Test

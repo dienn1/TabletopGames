@@ -15,19 +15,22 @@ import evaluation.metrics.Event;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * Writes one {@code jsonbag-trajectory/1} JSONL file per game: a metadata header, the initial
  * {@code ABOUT_TO_START} state, one {@code TURN_OVER} state per completed turn, a terminal {@code GAME_OVER}
  * state and a footer.
  * <p>
- * Records are written to a sibling {@code .jsonl.part} file and only moved to the final name when the footer has
- * been written. An interrupted game therefore leaves a diagnosable partial file and never a file that looks
- * complete.
+ * Records are gzip-compressed ({@code .jsonl.gz}) and written to a sibling {@code .jsonl.gz.part} file;
+ * the part is only moved to the final name when the footer has been written. An interrupted game therefore
+ * leaves a diagnosable partial file and never a file that looks complete.
  */
 public class JSONBagTrajectoryListener implements IGameListener {
 
@@ -97,8 +100,8 @@ public class JSONBagTrajectoryListener implements IGameListener {
         if (!GameStateContainerFactory.hasContainer(state))
             throw new IllegalStateException("JSONBagTrajectoryListener cannot record " + state.getGameType()
                     + ": no AbstractGameStateContainer is registered for it in GameStateContainerFactory");
-        if (!context.trajectoryFile().getFileName().toString().endsWith(".jsonl"))
-            throw new IllegalArgumentException("Trajectory file must end with .jsonl: " + context.trajectoryFile());
+        if (!context.trajectoryFile().getFileName().toString().endsWith(".jsonl.gz"))
+            throw new IllegalArgumentException("Trajectory file must end with .jsonl.gz: " + context.trajectoryFile());
 
         Path finalFile = context.trajectoryFile();
         if (Files.exists(finalFile))
@@ -110,8 +113,15 @@ public class JSONBagTrajectoryListener implements IGameListener {
             Path parent = finalFile.toAbsolutePath().getParent();
             if (parent != null)
                 Files.createDirectories(parent);
-            writer = Files.newBufferedWriter(part, StandardCharsets.UTF_8,
+            OutputStream raw = Files.newOutputStream(part,
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            try {
+                writer = new BufferedWriter(new OutputStreamWriter(
+                        new GZIPOutputStream(raw, 65536, true), StandardCharsets.UTF_8), 65536);
+            } catch (IOException e) {
+                raw.close();
+                throw e;
+            }
         } catch (IOException e) {
             throw new IllegalStateException("Could not open trajectory part file " + part, e);
         }

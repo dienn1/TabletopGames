@@ -8,12 +8,15 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import players.jsonBagPlayers.TokenizeOptions;
 
+import java.io.BufferedOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.GZIPOutputStream;
 
 import static org.junit.Assert.*;
 
@@ -129,6 +132,15 @@ public class TrajectoryJsonlReaderTest {
 
     private Path writeValid(String filename) throws IOException {
         return write(filename, validTrajectory());
+    }
+
+    private Path writeGzip(String filename, List<JsonObject> records) throws IOException {
+        Path path = temporaryFolder.getRoot().toPath().resolve(filename);
+        try (OutputStream out = new GZIPOutputStream(new BufferedOutputStream(Files.newOutputStream(path)))) {
+            for (JsonObject record : records)
+                out.write((PipelineJson.COMPACT.toJson(record) + "\n").getBytes(StandardCharsets.UTF_8));
+        }
+        return path;
     }
 
     private IllegalArgumentException expectRejected(Path path) {
@@ -447,6 +459,113 @@ public class TrajectoryJsonlReaderTest {
             fail("expected an empty trajectory to be rejected");
         } catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().contains("missing footer"));
+        }
+    }
+
+    @Test
+    public void readsGzipTrajectoryLikePlain() throws IOException {
+        TrajectoryJsonlReader.Trajectory plain = TrajectoryJsonlReader.read(writeValid(TRAJECTORY_ID + ".jsonl"));
+        Path gzipPath = writeGzip(TRAJECTORY_ID + ".jsonl.gz", validTrajectory());
+        TrajectoryJsonlReader.Trajectory gzip = TrajectoryJsonlReader.read(gzipPath);
+
+        assertEquals(plain.header().trajectoryId(), gzip.header().trajectoryId());
+        assertEquals(plain.header().campaign(), gzip.header().campaign());
+        assertEquals(plain.states().size(), gzip.states().size());
+        assertEquals(plain.footer().stateCount(), gzip.footer().stateCount());
+        assertEquals(plain.footer().results(), gzip.footer().results());
+        assertEquals(plain.footer().scores(), gzip.footer().scores());
+        for (int i = 0; i < plain.states().size(); i++)
+            assertEquals(plain.states().get(i).event(), gzip.states().get(i).event());
+    }
+
+    @Test
+    public void gzipHeaderAndFooterOnlyReadsMatchTheFullRead() throws IOException {
+        Path path = writeGzip(TRAJECTORY_ID + ".jsonl.gz", validTrajectory());
+        TrajectoryJsonlReader.Trajectory full = TrajectoryJsonlReader.read(path);
+
+        TrajectoryJsonlReader.Header header = TrajectoryJsonlReader.readHeader(path);
+        TrajectoryJsonlReader.Footer footer = TrajectoryJsonlReader.readFooter(path);
+
+        assertEquals(full.header().trajectoryId(), header.trajectoryId());
+        assertEquals(full.header().game(), header.game());
+        assertEquals(full.header().nPlayers(), header.nPlayers());
+        assertEquals(full.footer().stateCount(), footer.stateCount());
+        assertEquals(full.footer().results(), footer.results());
+        assertEquals(full.footer().scores(), footer.scores());
+    }
+
+    @Test
+    public void rejectsGzipTrajectoryWithoutFooter() throws IOException {
+        List<JsonObject> records = validTrajectory();
+        records.remove(records.size() - 1);
+        Path path = writeGzip(TRAJECTORY_ID + ".jsonl.gz", records);
+
+        IllegalArgumentException error = expectRejected(path);
+        assertTrue(error.getMessage(), error.getMessage().contains("missing its footer"));
+    }
+
+    @Test
+    public void rejectsMalformedUtf8InGzipLikePlain() throws IOException {
+        byte[] malformed = {'{', '"', 'a', '"', ':', '"', (byte) 0xC3, (byte) 0x28, '"', '}', '\n'};
+        Path plain = temporaryFolder.getRoot().toPath().resolve("malformed.jsonl");
+        Files.write(plain, malformed);
+        Path gzip = temporaryFolder.getRoot().toPath().resolve("malformed.jsonl.gz");
+        try (OutputStream out = new GZIPOutputStream(Files.newOutputStream(gzip))) {
+            out.write(malformed);
+        }
+
+        IllegalStateException plainError = assertThrows(IllegalStateException.class,
+                () -> PipelineJson.readJsonLines(plain));
+        IllegalStateException gzipError = assertThrows(IllegalStateException.class,
+                () -> PipelineJson.readJsonLines(gzip));
+        assertTrue(String.valueOf(plainError.getCause()),
+                plainError.getCause() instanceof java.nio.charset.MalformedInputException);
+        assertTrue(String.valueOf(gzipError.getCause()),
+                gzipError.getCause() instanceof java.nio.charset.MalformedInputException);
+
+        Path trajectory = temporaryFolder.getRoot().toPath().resolve(TRAJECTORY_ID + ".jsonl.gz");
+        try (OutputStream out = new GZIPOutputStream(Files.newOutputStream(trajectory))) {
+            out.write(malformed);
+        }
+        IllegalStateException headerError = assertThrows(IllegalStateException.class,
+                () -> TrajectoryJsonlReader.readHeader(trajectory));
+        assertTrue(String.valueOf(headerError.getCause()),
+                headerError.getCause() instanceof java.nio.charset.MalformedInputException);
+    }
+
+    @Test
+    public void footerReadRejectsMalformedUtf8InPlainAndGzip() throws IOException {
+        byte[] prefix = ("{\"record\":\"footer\",\"stateCount\":4,\"ROUND_COUNT\":0,"
+                + "\"results\":[\"WIN_GAME\",\"LOSE_GAME\"],\"scores\":[1,0],"
+                + "\"completedAt\":\"2026-01-01T00:00:00Z").getBytes(StandardCharsets.UTF_8);
+        byte[] footer = new byte[prefix.length + 5];
+        System.arraycopy(prefix, 0, footer, 0, prefix.length);
+        footer[prefix.length] = (byte) 0xC3;
+        footer[prefix.length + 1] = 0x28;
+        footer[prefix.length + 2] = '"';
+        footer[prefix.length + 3] = '}';
+        footer[prefix.length + 4] = '\n';
+
+        java.io.ByteArrayOutputStream content = new java.io.ByteArrayOutputStream();
+        content.write((PipelineJson.COMPACT.toJson(validTrajectory().get(0)) + "\n")
+                .getBytes(StandardCharsets.UTF_8));
+        content.write(footer);
+        Path plain = temporaryFolder.getRoot().toPath().resolve(TRAJECTORY_ID + ".jsonl");
+        Files.write(plain, content.toByteArray());
+        Path gzip = temporaryFolder.getRoot().toPath().resolve(TRAJECTORY_ID + ".jsonl.gz");
+        try (OutputStream out = new GZIPOutputStream(Files.newOutputStream(gzip))) {
+            out.write(content.toByteArray());
+        }
+
+        for (Path path : List.of(plain, gzip)) {
+            IllegalStateException footerError = assertThrows(IllegalStateException.class,
+                    () -> TrajectoryJsonlReader.readFooter(path));
+            assertTrue(path + ": " + footerError.getCause(),
+                    footerError.getCause() instanceof java.nio.charset.MalformedInputException);
+            IllegalStateException readError = assertThrows(IllegalStateException.class,
+                    () -> TrajectoryJsonlReader.read(path));
+            assertTrue(path + ": " + readError.getCause(),
+                    readError.getCause() instanceof java.nio.charset.MalformedInputException);
         }
     }
 }

@@ -7,8 +7,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
@@ -23,6 +26,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.zip.GZIPInputStream;
 
 /**
  * Small file and provenance helpers shared by the JSON-Bag pipeline.
@@ -97,26 +101,54 @@ public final class PipelineJson {
     }
 
     /**
-     * Reads a UTF-8 JSONL file, one object per non-blank line.
+     * Reads a UTF-8 JSONL file, one object per non-blank line. A file whose name ends in {@code .gz}
+     * is read through {@link GZIPInputStream}; plain files are read unchanged. Both paths decode with
+     * a strict UTF-8 decoder (malformed bytes raise an error, never U+FFFD substitutions).
      */
     public static List<JsonObject> readJsonLines(Path path) {
-        try {
-            List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+        try (BufferedReader reader = openJsonLinesReader(path)) {
             List<JsonObject> result = new ArrayList<>();
-            for (int i = 0; i < lines.size(); i++) {
-                String line = lines.get(i);
+            String line;
+            int lineNumber = 0;
+            while ((line = reader.readLine()) != null) {
+                lineNumber++;
                 if (line.isBlank())
                     continue;
-                try {
-                    result.add(JsonParser.parseString(line).getAsJsonObject());
-                } catch (JsonSyntaxException e) {
-                    throw new IllegalArgumentException("Invalid JSON on physical line " + (i + 1)
-                            + " of " + path, e);
-                }
+                result.add(parseLine(path, line, lineNumber));
             }
             return result;
         } catch (IOException e) {
             throw new IllegalStateException("Could not read JSONL file " + path, e);
+        }
+    }
+
+    /**
+     * Opens a buffered UTF-8 line reader for a JSONL file, gzip-inflating it when the name ends in
+     * {@code .gz}. Both plain and gzip paths decode strictly (malformed bytes raise an IOException such as
+     * {@link java.nio.charset.MalformedInputException}, never U+FFFD substitutions). If the gzip header is
+     * invalid the already-opened file stream is closed before the error is rethrown.
+     */
+    static BufferedReader openJsonLinesReader(Path path) throws IOException {
+        if (path.getFileName().toString().endsWith(".gz")) {
+            BufferedInputStream raw = new BufferedInputStream(Files.newInputStream(path));
+            GZIPInputStream gzip;
+            try {
+                gzip = new GZIPInputStream(raw);
+            } catch (IOException e) {
+                raw.close();
+                throw e;
+            }
+            return new BufferedReader(new InputStreamReader(gzip, StandardCharsets.UTF_8.newDecoder()));
+        }
+        return Files.newBufferedReader(path, StandardCharsets.UTF_8);
+    }
+
+    private static JsonObject parseLine(Path path, String line, int lineNumber) {
+        try {
+            return JsonParser.parseString(line).getAsJsonObject();
+        } catch (JsonSyntaxException e) {
+            throw new IllegalArgumentException("Invalid JSON on physical line " + lineNumber
+                    + " of " + path, e);
         }
     }
 

@@ -9,7 +9,9 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import players.jsonBagPlayers.TokenizeOptions;
 
+import java.io.BufferedOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.GZIPOutputStream;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -45,6 +48,10 @@ public class JSONBagTrajectoryCorpusTest {
     // ------------------------------------------------------------------ fixtures
 
     private void writeTrajectory(String id, long seed, String split) {
+        writeTrajectory(id, seed, split, false);
+    }
+
+    private void writeTrajectory(String id, long seed, String split, boolean gzip) {
         List<JsonObject> records = new ArrayList<>();
         records.add(header(id, seed));
         records.add(stateRecord(0, "ABOUT_TO_START", -1));
@@ -70,8 +77,15 @@ public class JSONBagTrajectoryCorpusTest {
         for (JsonObject record : records)
             content.append(PipelineJson.COMPACT.toJson(record)).append('\n');
         try {
-            Files.writeString(gameDir.resolve("trajectories").resolve(id + ".jsonl"), content,
-                    StandardCharsets.UTF_8);
+            Path target = gameDir.resolve("trajectories").resolve(id + (gzip ? ".jsonl.gz" : ".jsonl"));
+            if (gzip) {
+                try (OutputStream out = new GZIPOutputStream(
+                        new BufferedOutputStream(Files.newOutputStream(target)))) {
+                    out.write(content.toString().getBytes(StandardCharsets.UTF_8));
+                }
+            } else {
+                Files.writeString(target, content, StandardCharsets.UTF_8);
+            }
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -310,5 +324,41 @@ public class JSONBagTrajectoryCorpusTest {
         invalid.add(7.5);
 
         assertRejected(invalid, "reservedTestSeeds", "integer");
+    }
+
+    @Test
+    public void readsAndStreamsGzipTrajectories() {
+        writeTrajectory("c-Connect4-s3-g0001", 3L, "train", true);
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test", true);
+        writeSplits(reserved(7));
+
+        JSONBagTrajectoryCorpus loaded = JSONBagTrajectoryCorpus.load(gameDir);
+        List<String> streamed = new ArrayList<>();
+        JSONBagTrajectoryCorpus.open(gameDir).forEach((meta, entry) -> streamed.add(entry.trajectoryId()));
+
+        assertEquals(2, loaded.entries().size());
+        assertEquals(List.of("c-Connect4-s3-g0001", "c-Connect4-s7-g0001"), streamed);
+        assertTrue(loaded.entries().get(0).trajectory().path().getFileName().toString().endsWith(".jsonl.gz"));
+    }
+
+    @Test
+    public void rejectsAmbiguousPlainAndGzipFilesForOneTrajectory() {
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test");
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test", true);
+
+        assertRejected(reserved(7), "has both trajectory files", "c-Connect4-s7-g0001");
+    }
+
+    @Test
+    public void readsMixedPlainAndGzipTrajectories() {
+        writeTrajectory("c-Connect4-s3-g0001", 3L, "train");
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test", true);
+        writeSplits(reserved(7));
+
+        JSONBagTrajectoryCorpus loaded = JSONBagTrajectoryCorpus.load(gameDir);
+
+        assertEquals(2, loaded.entries().size());
+        assertTrue(loaded.entries().get(0).trajectory().path().getFileName().toString().endsWith(".jsonl"));
+        assertTrue(loaded.entries().get(1).trajectory().path().getFileName().toString().endsWith(".jsonl.gz"));
     }
 }

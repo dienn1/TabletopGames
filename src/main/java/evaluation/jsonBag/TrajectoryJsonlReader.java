@@ -12,8 +12,9 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -24,7 +25,8 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
- * Strict reader for {@code jsonbag-trajectory/1} JSONL files.
+ * Strict reader for {@code jsonbag-trajectory/1} JSONL files, plain ({@code .jsonl}) or gzip-compressed
+ * ({@code .jsonl.gz}).
  * <p>
  * A valid file is a header, the initial {@code ABOUT_TO_START} state, one or more {@code TURN_OVER} states,
  * a single terminal {@code GAME_OVER} state and a footer. Anything else is rejected; incomplete trajectories
@@ -107,7 +109,7 @@ public final class TrajectoryJsonlReader {
      */
     public static Header readHeader(Path path) {
         String fileName = trajectoryFileName(path);
-        try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+        try (BufferedReader reader = openReader(path)) {
             String line;
             do {
                 line = reader.readLine();
@@ -127,11 +129,12 @@ public final class TrajectoryJsonlReader {
 
     /**
      * Reads only the footer record (the last non-blank line) of a trajectory file, with the same
-     * validation as {@link #read(Path)}. Used by the bag reuse check.
+     * validation as {@link #read(Path)}. Used by the bag reuse check. For a gzip file the stream is
+     * inflated once from start to end because gzip cannot be read backwards.
      */
     public static Footer readFooter(Path path) {
         String fileName = trajectoryFileName(path);
-        String line = lastNonBlankLine(path);
+        String line = gzipFile(path) ? lastNonBlankLineGzip(path) : lastNonBlankLine(path);
         if (line == null)
             throw new IllegalArgumentException("Trajectory has no records; missing footer: " + fileName);
         JsonObject record = parseLine(line, path, "footer line");
@@ -140,17 +143,26 @@ public final class TrajectoryJsonlReader {
         return parseFooter(record);
     }
 
+    private static boolean gzipFile(Path path) {
+        return path.getFileName().toString().endsWith(".jsonl.gz");
+    }
+
+    private static BufferedReader openReader(Path path) throws IOException {
+        return PipelineJson.openJsonLinesReader(path);
+    }
+
     private static String trajectoryFileName(Path path) {
         String fileName = path.getFileName().toString();
         if (fileName.endsWith(".part"))
             throw new IllegalArgumentException("Refusing to read a partial trajectory (.part): " + fileName);
-        if (!fileName.endsWith(".jsonl"))
-            throw new IllegalArgumentException("Trajectory filename must end with .jsonl: " + fileName);
+        if (!fileName.endsWith(".jsonl.gz") && !fileName.endsWith(".jsonl"))
+            throw new IllegalArgumentException("Trajectory filename must end with .jsonl (or .jsonl.gz): " + fileName);
         return fileName;
     }
 
     private static void requireStem(String fileName, Header header) {
-        String expectedStem = fileName.substring(0, fileName.length() - ".jsonl".length());
+        String suffix = fileName.endsWith(".jsonl.gz") ? ".jsonl.gz" : ".jsonl";
+        String expectedStem = fileName.substring(0, fileName.length() - suffix.length());
         if (!expectedStem.equals(header.trajectoryId()))
             throw new IllegalArgumentException("Trajectory trajectoryId '" + header.trajectoryId()
                     + "' does not match filename '" + fileName + "'");
@@ -169,8 +181,10 @@ public final class TrajectoryJsonlReader {
     }
 
     /**
-     * Last non-blank line of a file, read backwards from the end so a multi-megabyte trajectory costs one
-     * small read. A line that does not fit in the growing window widens the window instead of being cut.
+     * Last non-blank line of a plain trajectory file, read backwards from the end so a multi-megabyte
+     * trajectory costs one small read. The line's bytes are decoded with a strict UTF-8 decoder (malformed
+     * bytes are rejected, never replaced). A line that does not fit in the growing window widens the window
+     * instead of being cut.
      */
     private static String lastNonBlankLine(Path path) {
         try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "r")) {
@@ -183,14 +197,17 @@ public final class TrajectoryJsonlReader {
                 byte[] buffer = new byte[(int) size];
                 file.seek(start);
                 file.readFully(buffer);
-                String text = new String(buffer, StandardCharsets.UTF_8);
-                int end = text.length();
-                while (end > 0 && Character.isWhitespace(text.charAt(end - 1)))
+                int end = buffer.length;
+                while (end > 0 && isAsciiWhitespace(buffer[end - 1]))
                     end--;
                 if (end > 0) {
-                    int newline = text.lastIndexOf('\n', end - 1);
-                    if (newline >= 0 || start == 0)
-                        return text.substring(newline + 1, end);
+                    int newline = end - 1;
+                    while (newline >= 0 && buffer[newline] != '\n')
+                        newline--;
+                    if (newline >= 0 || start == 0) {
+                        int lineStart = newline + 1;
+                        return decodeUtf8(buffer, lineStart, end - lineStart, path);
+                    }
                 }
                 if (start == 0)
                     return null;
@@ -199,6 +216,36 @@ public final class TrajectoryJsonlReader {
         } catch (IOException e) {
             throw new IllegalStateException("Could not read footer of " + path, e);
         }
+    }
+
+    private static boolean isAsciiWhitespace(byte value) {
+        return value == ' ' || value == '\t' || value == '\n' || value == '\r';
+    }
+
+    private static String decodeUtf8(byte[] buffer, int offset, int length, Path path) {
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                    .decode(ByteBuffer.wrap(buffer, offset, length)).toString();
+        } catch (CharacterCodingException e) {
+            throw new IllegalStateException("Could not read footer of " + path, e);
+        }
+    }
+
+    /**
+     * Last non-blank line of a gzip-compressed trajectory: the stream is inflated once from start to end.
+     */
+    private static String lastNonBlankLineGzip(Path path) {
+        String last = null;
+        try (BufferedReader reader = openReader(path)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (!line.isBlank())
+                    last = line;
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not read footer of " + path, e);
+        }
+        return last;
     }
 
     private static void validateSequence(List<State> states) {

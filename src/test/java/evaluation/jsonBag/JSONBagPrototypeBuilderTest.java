@@ -11,16 +11,20 @@ import players.jsonBagPlayers.TokenizeOptions;
 import players.jsonBagPlayers.Tokenizer;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.zip.GZIPOutputStream;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -443,6 +447,75 @@ public class JSONBagPrototypeBuilderTest {
 
         assertFalse("a completed build leaves bags the next builder reuses",
                 JSONBagTrajectoryBags.ensure(gameDir, new TrajectorySampling.Options(null, null, null, null)));
+    }
+
+    @Test
+    public void gzipCorpusProducesIdenticalPrototypesAndMatrices() throws IOException {
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "train", List.of("LOSE_GAME", "WIN_GAME"), 5);
+        writeTrajectory("c-Connect4-s3-g0001", 3L, "validation", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeSplits();
+
+        JSONBagPrototypeBuilder.build(gameDir);
+        JSONBagFeatureMatrixBuilder.build(gameDir);
+        Map<String, byte[]> plain = snapshotOutputs();
+        assertFalse("the plain build must write prototypes and features", plain.isEmpty());
+
+        Path trajectories = gameDir.resolve("trajectories");
+        try (java.util.stream.Stream<Path> files = Files.list(trajectories)) {
+            for (Path file : files.sorted().collect(java.util.stream.Collectors.toList())) {
+                if (!file.getFileName().toString().endsWith(".jsonl"))
+                    continue;
+                byte[] content = Files.readAllBytes(file);
+                Path gzip = file.resolveSibling(file.getFileName() + ".gz");
+                try (OutputStream out = new GZIPOutputStream(Files.newOutputStream(gzip))) {
+                    out.write(content);
+                }
+                Files.delete(file);
+            }
+        }
+        deleteTree(gameDir.resolve("bags"));
+        deleteTree(gameDir.resolve("prototypes"));
+        deleteTree(gameDir.resolve("features"));
+        deleteTree(gameDir.resolve("prototype-manifest.json"));
+
+        JSONBagPrototypeBuilder.build(gameDir);
+        JSONBagFeatureMatrixBuilder.build(gameDir);
+        Map<String, byte[]> gzip = snapshotOutputs();
+
+        assertEquals(plain.keySet(), gzip.keySet());
+        for (String key : plain.keySet())
+            assertArrayEquals("output " + key + " must be identical for gzip trajectories",
+                    plain.get(key), gzip.get(key));
+    }
+
+    private Map<String, byte[]> snapshotOutputs() throws IOException {
+        Map<String, byte[]> result = new TreeMap<>();
+        for (String name : List.of("prototype-manifest.json", "prototypes", "features", "bags")) {
+            Path root = gameDir.resolve(name);
+            if (Files.isRegularFile(root)) {
+                result.put(name, Files.readAllBytes(root));
+            } else if (Files.isDirectory(root)) {
+                try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
+                    for (Path path : paths.filter(Files::isRegularFile).sorted().collect(java.util.stream.Collectors.toList()))
+                        result.put(gameDir.relativize(path).toString().replace('\\', '/'), Files.readAllBytes(path));
+                }
+            }
+        }
+        return result;
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        if (!Files.exists(root))
+            return;
+        if (Files.isDirectory(root)) {
+            try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).collect(java.util.stream.Collectors.toList()))
+                    Files.delete(path);
+            }
+        } else {
+            Files.delete(root);
+        }
     }
 
     private static JsonObject dummyState(int step) {

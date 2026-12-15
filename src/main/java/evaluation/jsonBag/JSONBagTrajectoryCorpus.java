@@ -106,10 +106,17 @@ final class JSONBagTrajectoryCorpus {
                 throw new IllegalArgumentException("Split for trajectory '" + trajectoryId + "' must be a string");
             SplitAssigner.Split split = parseSplit(trajectoryId, splitName);
 
-            Path file = trajectoriesDir.resolve(trajectoryId + ".jsonl");
-            if (!Files.isRegularFile(file))
+            Path compressed = trajectoriesDir.resolve(trajectoryId + ".jsonl.gz");
+            Path plain = trajectoriesDir.resolve(trajectoryId + ".jsonl");
+            boolean hasCompressed = Files.isRegularFile(compressed);
+            boolean hasPlain = Files.isRegularFile(plain);
+            if (hasCompressed && hasPlain)
                 throw new IllegalArgumentException("Split entry '" + trajectoryId
-                        + "' has no trajectory file: " + file);
+                        + "' has both trajectory files: " + compressed + " and " + plain);
+            if (!hasCompressed && !hasPlain)
+                throw new IllegalArgumentException("Split entry '" + trajectoryId
+                        + "' has no trajectory file: " + compressed + " or " + plain);
+            Path file = hasCompressed ? compressed : plain;
             resolved.add(new SplitEntry(trajectoryId, split, file));
         }
         return new Opened(game, reservedTestSeeds, List.copyOf(resolved));

@@ -212,13 +212,13 @@ public class JSONBagTrajectoryRunnerTest {
         assertTrue(e.getMessage(), e.getMessage().contains("did not complete"));
 
         String id = trajectoryId("Connect4", SEEDS.get(0), 1);
-        Path finalFile = trajectories.resolve(id + ".jsonl");
+        Path finalFile = trajectories.resolve(id + ".jsonl.gz");
         Path part = finalFile.resolveSibling(finalFile.getFileName() + ".part");
         assertFalse("a trajectory that never reached GAME_OVER must not look complete",
                 Files.exists(finalFile));
         assertTrue("the started trajectory must stay diagnosable as a .part", Files.exists(part));
         assertEquals("header and initial state must have been written to the .part",
-                2, PipelineJson.readJsonLines(part).size());
+                2, FlushedTrajectoryPart.records(part).size());
 
         JsonObject entry = jsonFile(gameDir.resolve("manifest.json"))
                 .getAsJsonArray("trajectories").get(0).getAsJsonObject();
@@ -248,7 +248,7 @@ public class JSONBagTrajectoryRunnerTest {
         BiFunction<Long, Integer, TrajectoryContext> wrongHash = (seed, ordinal) -> new TrajectoryContext(
                 CAMPAIGN, "Connect4", seed, ordinal, 2, descriptor().toString(), "deadbeef",
                 tokenizerJson(), COMMIT, null,
-                trajectories.resolve(trajectoryId("Connect4", seed, ordinal) + ".jsonl"));
+                trajectories.resolve(trajectoryId("Connect4", seed, ordinal) + ".jsonl.gz"));
 
         IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> JSONBagTrajectoryRunner.run(config, SplitAssigner.assign(CAMPAIGN, SEEDS), wrongHash));
@@ -265,7 +265,7 @@ public class JSONBagTrajectoryRunnerTest {
         List<Path> files = trajectoryFiles(gameDir);
         assertEquals(SEEDS.size(), files.size());
         for (Path file : files) {
-            assertTrue(file.getFileName().toString().endsWith(".jsonl"));
+            assertTrue(file.getFileName().toString().endsWith(".jsonl.gz"));
             assertFalse(file.getFileName().toString().endsWith(".part"));
             List<JsonObject> records = PipelineJson.readJsonLines(file);
             JsonObject footer = records.get(records.size() - 1);

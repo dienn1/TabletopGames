@@ -146,7 +146,7 @@ public final class JSONBagTrajectoryRunner {
             String id = trajectoryId(config, seed, ordinal);
             return new TrajectoryContext(config.campaign(), gameName, seed, ordinal, config.nPlayers(),
                     config.selectedVDescriptor(), descriptorSha256, tokenizerJson(), commit, jarSha256,
-                    trajectories.resolve(id + ".jsonl"));
+                    trajectories.resolve(id + ".jsonl.gz"));
         };
     }
 
