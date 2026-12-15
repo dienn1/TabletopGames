@@ -96,7 +96,12 @@ public class Tokenizer {
         return bag;
     }
 
-    private static TokenizeOptions perStateOptions(TokenizeOptions options) {
+    /**
+     * The per-state options for a bag whose dictionary already carries the token filter
+     * ({@code options.filterSet()}, {@code options.whitelist()}): the filter is cleared so
+     * {@link #tokenizeInto(JsonElement, TokenBag, TokenizeOptions)} accepts the options.
+     */
+    public static TokenizeOptions perStateOptions(TokenizeOptions options) {
         return new TokenizeOptions(options.prefix(), options.arrayTokens(), options.numSuffixFrequency(),
                 options.filterPlayer(), options.binning(), options.pairXY(), Set.of(), false);
     }

@@ -1090,6 +1090,19 @@ public class JSONBagFeatureMatrixBuilderTest {
         }
     }
 
+    @Test
+    public void reusesTheBagsOfACompletedBuild() {
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "train", List.of("LOSE_GAME", "WIN_GAME"), 5);
+        writeSplits();
+        writePrototypesCoveringAllTrajectories(2);
+
+        JSONBagFeatureMatrixBuilder.build(gameDir);
+
+        assertFalse("a completed build leaves bags the next builder reuses",
+                JSONBagTrajectoryBags.ensure(gameDir, new TrajectorySampling.Options(null, null, null, null)));
+    }
+
     private static JsonObject namedState(String name) {
         JsonObject state = new JsonObject();
         state.addProperty(name, 0);

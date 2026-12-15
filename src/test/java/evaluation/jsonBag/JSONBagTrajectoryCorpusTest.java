@@ -284,6 +284,25 @@ public class JSONBagTrajectoryCorpusTest {
     }
 
     @Test
+    public void streamedEntriesMatchLoad() {
+        writeTrajectory("c-Connect4-s3-g0001", 3L, "train");
+        writeTrajectory("c-Connect4-s7-g0001", 7L, "test");
+        writeSplits(reserved(7));
+
+        JSONBagTrajectoryCorpus loaded = JSONBagTrajectoryCorpus.load(gameDir);
+        List<String> streamed = new ArrayList<>();
+        JSONBagTrajectoryCorpus.Meta meta = JSONBagTrajectoryCorpus.open(gameDir)
+                .forEach((m, entry) -> streamed.add(entry.trajectoryId()));
+
+        assertEquals(2, loaded.entries().size());
+        assertEquals(List.of("c-Connect4-s3-g0001", "c-Connect4-s7-g0001"), streamed);
+        assertEquals(loaded.game(), meta.game());
+        assertEquals(loaded.nPlayers(), meta.nPlayers());
+        assertEquals(PipelineJson.COMPACT.toJson(loaded.tokenizer()),
+                PipelineJson.COMPACT.toJson(meta.tokenizer()));
+    }
+
+    @Test
     public void rejectsNonIntegerReservedSeed() {
         writeTrajectory("c-Connect4-s7-g0001", 7L, "test");
 

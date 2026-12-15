@@ -388,4 +388,65 @@ public class TrajectoryJsonlReaderTest {
 
         assertTrue(error.getMessage(), error.getMessage().contains("createdAt"));
     }
+
+    @Test
+    public void headerAndFooterOnlyReadsMatchTheFullRead() throws IOException {
+        Path path = writeValid(TRAJECTORY_ID + ".jsonl");
+        TrajectoryJsonlReader.Trajectory full = TrajectoryJsonlReader.read(path);
+
+        TrajectoryJsonlReader.Header header = TrajectoryJsonlReader.readHeader(path);
+        TrajectoryJsonlReader.Footer footer = TrajectoryJsonlReader.readFooter(path);
+
+        assertEquals(full.header().trajectoryId(), header.trajectoryId());
+        assertEquals(full.header().game(), header.game());
+        assertEquals(full.header().nPlayers(), header.nPlayers());
+        assertEquals(full.header().seed(), header.seed());
+        assertEquals(PipelineJson.COMPACT.toJson(full.header().tokenizer()),
+                PipelineJson.COMPACT.toJson(header.tokenizer()));
+        assertEquals(full.footer().stateCount(), footer.stateCount());
+        assertEquals(full.footer().results(), footer.results());
+        assertEquals(full.footer().scores(), footer.scores());
+    }
+
+    @Test
+    public void footerReadWorksWithoutATrailingNewline() throws IOException {
+        List<JsonObject> records = validTrajectory();
+        StringBuilder content = new StringBuilder();
+        for (int i = 0; i < records.size(); i++) {
+            if (i > 0)
+                content.append('\n');
+            content.append(PipelineJson.COMPACT.toJson(records.get(i)));
+        }
+        Path path = temporaryFolder.getRoot().toPath().resolve(TRAJECTORY_ID + ".jsonl");
+        Files.writeString(path, content.toString(), StandardCharsets.UTF_8);
+
+        assertEquals(4, TrajectoryJsonlReader.readFooter(path).stateCount());
+    }
+
+    @Test
+    public void footerReadWidensTheWindowForALongFooterLine() throws IOException {
+        List<JsonObject> records = validTrajectory();
+        StringBuilder huge = new StringBuilder("WIN_GAME");
+        for (int i = 0; i < 12000; i++)
+            huge.append('x');
+        JsonArray results = records.get(records.size() - 1).getAsJsonObject().getAsJsonArray("results");
+        results.set(0, new com.google.gson.JsonPrimitive(huge.toString()));
+        Path path = write(TRAJECTORY_ID + ".jsonl", records);
+
+        TrajectoryJsonlReader.Footer footer = TrajectoryJsonlReader.readFooter(path);
+        assertEquals(huge.length(), footer.results().get(0).length());
+    }
+
+    @Test
+    public void footerReadRejectsAnEmptyFile() throws IOException {
+        Path path = temporaryFolder.getRoot().toPath().resolve(TRAJECTORY_ID + ".jsonl");
+        Files.writeString(path, "", StandardCharsets.UTF_8);
+
+        try {
+            TrajectoryJsonlReader.readFooter(path);
+            fail("expected an empty trajectory to be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("missing footer"));
+        }
+    }
 }

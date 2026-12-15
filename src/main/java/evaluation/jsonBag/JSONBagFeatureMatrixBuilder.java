@@ -4,10 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
-import players.jsonBagPlayers.TokenBag;
-import players.jsonBagPlayers.TokenDictionary;
-import players.jsonBagPlayers.TokenizeOptions;
-import players.jsonBagPlayers.Tokenizer;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -43,7 +39,6 @@ public final class JSONBagFeatureMatrixBuilder {
 
     static final String META_FORMAT = "jsonbag-feature-matrix/1";
     static final String MATRIX_HEADER = "%%MatrixMarket matrix coordinate integer general";
-    private static final String WIN_GAME = "WIN_GAME";
 
     private JSONBagFeatureMatrixBuilder() {
     }
@@ -58,7 +53,8 @@ public final class JSONBagFeatureMatrixBuilder {
     public static void main(String[] args) {
         if (args.length < 1)
             throw new IllegalArgumentException("usage: JSONBagFeatureMatrixBuilder <gameDir> "
-                    + "[--sampling full|interval|random] [--prototypes <dir>] [--out <dir>] [--seed <text>]");
+                    + "[--sampling full|interval|random] [--prototypes <dir>] [--out <dir>] [--seed <text>]"
+                    + " [--bags <dir>]");
         TrajectorySampling.Options options = TrajectorySampling.Options.parse(args, 1);
         build(Path.of(args[0]), options);
     }
@@ -76,60 +72,41 @@ public final class JSONBagFeatureMatrixBuilder {
     }
 
     static BuildReport buildAndReport(Path gameDir, TrajectorySampling.Options options) {
-        JSONBagTrajectoryCorpus corpus = JSONBagTrajectoryCorpus.load(gameDir);
+        JSONBagTrajectoryBags.ensure(gameDir, options);
+        JSONBagTrajectoryBags bags = JSONBagTrajectoryBags.read(JSONBagTrajectoryBags.dirFor(gameDir, options));
+        JSONBagTrajectoryBags.Manifest manifest = bags.manifest();
         TrajectorySampling.Mode mode = options.mode();
 
         List<Included> included = new ArrayList<>();
         int excludedDraws = 0;
         int excludedMultipleWinners = 0;
         int testExcluded = 0;
-        for (JSONBagTrajectoryCorpus.Entry entry : corpus.entries()) {
+        for (JSONBagTrajectoryBags.Entry entry : manifest.entries()) {
             if (entry.split() == SplitAssigner.Split.TEST) {
                 testExcluded++;
                 continue;
             }
-            int winner = -1;
-            int winners = 0;
-            List<String> results = entry.trajectory().footer().results();
-            for (int seat = 0; seat < results.size(); seat++) {
-                if (WIN_GAME.equals(results.get(seat))) {
-                    winner = seat;
-                    winners++;
-                }
-            }
-            if (winners == 0) {
+            if (entry.winners().isEmpty()) {
                 excludedDraws++;
                 continue;
             }
-            if (winners > 1) {
+            if (entry.winners().size() > 1) {
                 excludedMultipleWinners++;
                 continue;
             }
-            included.add(new Included(entry, winner));
+            included.add(new Included(entry, entry.winners().get(0)));
         }
 
-        List<boolean[]> masks = new ArrayList<>(included.size());
-        for (Included row : included)
-            masks.add(TrajectorySampling.mask(row.entry.trajectory().states(), corpus.nPlayers(), mode,
-                    row.entry.trajectoryId(), options.seedText()));
-
         TreeMap<String, Integer> vocabulary = new TreeMap<>();
-        for (int rowIndex = 0; rowIndex < included.size(); rowIndex++) {
-            Included row = included.get(rowIndex);
-            boolean[] selected = masks.get(rowIndex);
-            List<JsonElement> bagStates = new ArrayList<>();
-            List<TrajectoryJsonlReader.State> states = row.entry.trajectory().states();
-            for (int i = 0; i < states.size(); i++)
-                if (selected[i])
-                    bagStates.add(states.get(i).state());
-            Map<String, Integer> bag = Tokenizer.tokenizeTrajectory(bagStates, corpus.options());
+        for (Included row : included) {
+            Map<String, Integer> bag = bags.fullBag(row.entry.trajectoryId());
             for (Map.Entry<String, Integer> token : bag.entrySet())
                 vocabulary.merge(token.getKey(), token.getValue(), Integer::sum);
         }
 
         TreeMap<String, Integer> prototypeUnion = new TreeMap<>();
         Path prototypesDir = options.prototypes() != null ? options.prototypes() : gameDir.resolve("prototypes");
-        for (int seat = 0; seat < corpus.nPlayers(); seat++) {
+        for (int seat = 0; seat < manifest.nPlayers(); seat++) {
             Path prototype = prototypesDir.resolve("full_prototype" + seat + ".json");
             if (!Files.isRegularFile(prototype))
                 throw new IllegalArgumentException("Missing prototype " + prototype);
@@ -148,7 +125,7 @@ public final class JSONBagFeatureMatrixBuilder {
                     + "union; no feature column would remain");
 
         for (Included row : included) {
-            int n = row.entry.trajectory().states().size();
+            int n = row.entry.stateCount();
             if (n < 4)
                 throw new IllegalArgumentException("Trajectory '" + row.entry.trajectoryId() + "' has " + n
                         + " state records; segmented mode needs at least four");
@@ -166,8 +143,8 @@ public final class JSONBagFeatureMatrixBuilder {
 
         int[] fullSplitCounts = new int[2];
         int[] segSplitCounts = new int[2];
-        int[] fullClassCounts = new int[corpus.nPlayers()];
-        int[] segClassCounts = new int[corpus.nPlayers()];
+        int[] fullClassCounts = new int[manifest.nPlayers()];
+        int[] segClassCounts = new int[manifest.nPlayers()];
 
         MatrixWriter fullMatrix = new MatrixWriter(fullDir.resolve("matrix.mtx"), columns.size());
         MatrixWriter segMatrix = new MatrixWriter(segDir.resolve("matrix.mtx"), columns.size());
@@ -178,30 +155,24 @@ public final class JSONBagFeatureMatrixBuilder {
             int segRowId = 0;
             for (int rowIndex = 0; rowIndex < included.size(); rowIndex++) {
                 Included row = included.get(rowIndex);
-                boolean[] selected = masks.get(rowIndex);
-                int n = row.entry.trajectory().states().size();
-                int[] ends = new int[4];
-                for (int k = 0; k < 4; k++)
-                    ends[k] = (int) (((long) (k + 1) * n) / 4);
-
-                TokenBag bag = new TokenBag(new TokenDictionary());
-                int nextSegment = 0;
-                for (int i = 0; i < n; i++) {
-                    if (selected[i])
-                        Tokenizer.tokenizeInto(row.entry.trajectory().states().get(i).state(), bag,
-                                corpus.options());
-                    if (i + 1 == ends[nextSegment]) {
-                        segMatrix.row(segRowId, bag, columns);
-                        segRows.write(rowJson(segRowId, row, nextSegment));
-                        int splitIndex = splitIndex(row.entry.split());
-                        segSplitCounts[splitIndex]++;
-                        segClassCounts[row.label]++;
-                        segRowId++;
-                        nextSegment++;
-                    }
+                JSONBagTrajectoryBags.Bag bag = bags.bag(row.entry.trajectoryId());
+                List<Map<String, Integer>> segments = bag.segments();
+                if (segments == null)
+                    throw new IllegalArgumentException("Bag for '" + row.entry.trajectoryId()
+                            + "' has no segment counts; the trajectory has fewer than four states");
+                // Rows 0..2 are the cumulative bags at the first three quarter ends; row 3 and the full
+                // row share the bag over every selected state, as they always have.
+                for (int segment = 0; segment < 4; segment++) {
+                    Map<String, Integer> counts = segment < 3 ? segments.get(segment) : bag.full();
+                    segMatrix.row(segRowId, counts, columns);
+                    segRows.write(rowJson(segRowId, row, segment));
+                    int splitIndex = splitIndex(row.entry.split());
+                    segSplitCounts[splitIndex]++;
+                    segClassCounts[row.label]++;
+                    segRowId++;
                 }
 
-                fullMatrix.row(fullRowId, bag, columns);
+                fullMatrix.row(fullRowId, bag.full(), columns);
                 fullRows.write(rowJson(fullRowId, row, -1));
                 fullSplitCounts[splitIndex(row.entry.split())]++;
                 fullClassCounts[row.label]++;
@@ -224,10 +195,10 @@ public final class JSONBagFeatureMatrixBuilder {
         PipelineJson.writeAtomic(fullDir.resolve("tokens.json"), tokenArray);
         PipelineJson.writeAtomic(segDir.resolve("tokens.json"), tokenArray);
 
-        writeMeta(fullDir, corpus, "full", fullMatrix.rows(), columns.size(),
+        writeMeta(fullDir, manifest, "full", fullMatrix.rows(), columns.size(),
                 fullSplitCounts, fullClassCounts, excludedDraws, excludedMultipleWinners, testExcluded,
                 prunedNotInPrototype, mode);
-        writeMeta(segDir, corpus, "seg4", segMatrix.rows(), columns.size(),
+        writeMeta(segDir, manifest, "seg4", segMatrix.rows(), columns.size(),
                 segSplitCounts, segClassCounts, excludedDraws, excludedMultipleWinners, testExcluded,
                 prunedNotInPrototype, mode);
 
@@ -266,18 +237,18 @@ public final class JSONBagFeatureMatrixBuilder {
         return json;
     }
 
-    private static void writeMeta(Path matrixDir, JSONBagTrajectoryCorpus corpus, String mode, int rows,
-                                  int columns, int[] splitCounts, int[] classCounts, int excludedDraws,
-                                  int excludedMultipleWinners, int testExcluded, int prunedNotInPrototype,
-                                  TrajectorySampling.Mode sampling) {
+    private static void writeMeta(Path matrixDir, JSONBagTrajectoryBags.Manifest manifest, String mode,
+                                  int rows, int columns, int[] splitCounts, int[] classCounts,
+                                  int excludedDraws, int excludedMultipleWinners, int testExcluded,
+                                  int prunedNotInPrototype, TrajectorySampling.Mode sampling) {
         JsonObject meta = new JsonObject();
         meta.addProperty("format", META_FORMAT);
-        meta.addProperty("game", corpus.game());
-        meta.addProperty("nPlayers", corpus.nPlayers());
+        meta.addProperty("game", manifest.game());
+        meta.addProperty("nPlayers", manifest.nPlayers());
         meta.addProperty("mode", mode);
         meta.addProperty("sampling",
                 sampling == null ? "legacy" : sampling.name().toLowerCase(java.util.Locale.ROOT));
-        meta.add("tokenizer", corpus.tokenizer());
+        meta.add("tokenizer", manifest.tokenizer());
         meta.addProperty("rows", rows);
         meta.addProperty("columns", columns);
 
@@ -320,7 +291,7 @@ public final class JSONBagFeatureMatrixBuilder {
         }
     }
 
-    private record Included(JSONBagTrajectoryCorpus.Entry entry, int label) {
+    private record Included(JSONBagTrajectoryBags.Entry entry, int label) {
     }
 
     // ------------------------------------------------------------------ writers
@@ -354,7 +325,7 @@ public final class JSONBagFeatureMatrixBuilder {
             }
         }
 
-        void row(int rowIndex, TokenBag bag, Map<String, Integer> columns) {
+        void row(int rowIndex, Map<String, Integer> bag, Map<String, Integer> columns) {
             List<Map.Entry<String, Integer>> tokens = new ArrayList<>(bag.entrySet());
             tokens.sort(Map.Entry.comparingByKey());
             try {

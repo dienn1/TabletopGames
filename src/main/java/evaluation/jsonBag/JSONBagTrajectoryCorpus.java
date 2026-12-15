@@ -16,8 +16,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 /**
  * The trajectories of one game directory, paired with their split assignment and validated against the
@@ -25,12 +27,24 @@ import java.util.Set;
  * <p>
  * Every file named in {@code splits.json} is read through {@link TrajectoryJsonlReader}, so a missing file, a
  * missing footer or a mixed tokenizer configuration fails before any downstream phase writes output.
+ * <p>
+ * {@link #open(Path)} validates the split assignment without touching trajectories; {@link Opened#forEach}
+ * streams the trajectories one at a time and applies the same checks as {@link #load(Path)}, which collects the
+ * whole corpus in memory for callers that can afford a fixture-sized corpus.
  */
 final class JSONBagTrajectoryCorpus {
 
     private static final String SPLITS_FORMAT = "jsonbag-splits/1";
 
     record Entry(String trajectoryId, SplitAssigner.Split split, TrajectoryJsonlReader.Trajectory trajectory) {
+    }
+
+    /** The metadata every trajectory header must agree on; established by the first trajectory read. */
+    record Meta(String game, int nPlayers, JsonObject tokenizer, TokenizeOptions options) {
+    }
+
+    /** One split assignment and the trajectory file it names. */
+    record SplitEntry(String trajectoryId, SplitAssigner.Split split, Path file) {
     }
 
     private final String game;
@@ -49,6 +63,17 @@ final class JSONBagTrajectoryCorpus {
     }
 
     static JSONBagTrajectoryCorpus load(Path gameDir) {
+        Opened opened = open(gameDir);
+        List<Entry> entries = new ArrayList<>();
+        Meta meta = opened.forEach((m, entry) -> entries.add(entry));
+        return new JSONBagTrajectoryCorpus(meta.game(), meta.nPlayers(), meta.tokenizer(), meta.options(), entries);
+    }
+
+    /**
+     * Parses and validates {@code splits.json} and checks that every named trajectory file exists. No
+     * trajectory is read until {@link Opened#forEach} streams it.
+     */
+    static Opened open(Path gameDir) {
         Path splitsPath = gameDir.resolve("splits.json");
         if (!Files.isRegularFile(splitsPath))
             throw new IllegalArgumentException("Missing splits.json: " + splitsPath);
@@ -66,17 +91,11 @@ final class JSONBagTrajectoryCorpus {
             throw new IllegalArgumentException("splits.json must contain a non-empty trajectories object");
 
         Path trajectoriesDir = gameDir.resolve("trajectories");
-        List<Entry> entries = new ArrayList<>();
-        Set<Long> testSeedsSeen = new LinkedHashSet<>();
-        String tokenizerKey = null;
-        JsonObject tokenizer = null;
-        TokenizeOptions options = null;
-        int nPlayers = -1;
-
         List<Map.Entry<String, JsonElement>> splitEntries =
                 new ArrayList<>(trajectoriesElement.getAsJsonObject().entrySet());
         splitEntries.sort(Comparator.comparing(Map.Entry::getKey));
 
+        List<SplitEntry> resolved = new ArrayList<>();
         for (Map.Entry<String, JsonElement> splitEntry : splitEntries) {
             String trajectoryId = splitEntry.getKey();
             String splitName = splitEntry.getValue().isJsonPrimitive()
@@ -91,50 +110,98 @@ final class JSONBagTrajectoryCorpus {
             if (!Files.isRegularFile(file))
                 throw new IllegalArgumentException("Split entry '" + trajectoryId
                         + "' has no trajectory file: " + file);
+            resolved.add(new SplitEntry(trajectoryId, split, file));
+        }
+        return new Opened(game, reservedTestSeeds, List.copyOf(resolved));
+    }
 
-            TrajectoryJsonlReader.Trajectory trajectory = TrajectoryJsonlReader.read(file);
-            TrajectoryJsonlReader.Header header = trajectory.header();
-            if (!game.equals(header.game()))
-                throw new IllegalArgumentException("Trajectory '" + trajectoryId + "' is for game '"
-                        + header.game() + "', but splits.json is for '" + game + "'");
+    /**
+     * One game directory's split assignment with the trajectories still on disk.
+     */
+    static final class Opened {
 
-            String headerTokenizerKey = PipelineJson.COMPACT.toJson(header.tokenizer());
-            if (tokenizerKey == null) {
-                tokenizerKey = headerTokenizerKey;
-                tokenizer = header.tokenizer();
-                options = TokenizeOptionsJson.fromJson(header.tokenizer().getAsJsonObject("options"));
-                nPlayers = header.nPlayers();
-            } else if (!tokenizerKey.equals(headerTokenizerKey)) {
-                throw new IllegalArgumentException("Trajectory '" + trajectoryId
-                        + "' uses different tokenizer options from the first trajectory");
-            }
+        private final String game;
+        private final Set<Long> reservedTestSeeds;
+        private final List<SplitEntry> splitEntries;
 
-            if (header.nPlayers() != nPlayers)
-                throw new IllegalArgumentException("Trajectory '" + trajectoryId + "' has nPlayers "
-                        + header.nPlayers() + ", expected " + nPlayers);
-
-            if (reservedTestSeeds.contains(header.seed()) && split != SplitAssigner.Split.TEST)
-                throw new IllegalArgumentException("Trajectory '" + trajectoryId + "' uses reserved test seed "
-                        + header.seed() + " but its split is '" + splitName + "'");
-            if (split == SplitAssigner.Split.TEST)
-                testSeedsSeen.add(header.seed());
-
-            entries.add(new Entry(trajectoryId, split, trajectory));
+        private Opened(String game, Set<Long> reservedTestSeeds, List<SplitEntry> splitEntries) {
+            this.game = game;
+            this.reservedTestSeeds = reservedTestSeeds;
+            this.splitEntries = splitEntries;
         }
 
-        for (Entry entry : entries)
-            if (entry.split() == SplitAssigner.Split.TEST
-                    && !reservedTestSeeds.contains(entry.trajectory().header().seed()))
-                throw new IllegalArgumentException("Trajectory '" + entry.trajectoryId()
-                        + "' has the test split but its seed " + entry.trajectory().header().seed()
-                        + " is not listed in reservedTestSeeds");
+        String game() {
+            return game;
+        }
 
-        for (Long reservedSeed : reservedTestSeeds)
-            if (!testSeedsSeen.contains(reservedSeed))
-                throw new IllegalArgumentException("Reserved test seed " + reservedSeed
-                        + " has no trajectory with the test split");
+        List<SplitEntry> splitEntries() {
+            return splitEntries;
+        }
 
-        return new JSONBagTrajectoryCorpus(game, nPlayers, tokenizer, options, entries);
+        Set<Long> reservedTestSeeds() {
+            return reservedTestSeeds;
+        }
+
+        /**
+         * Reads each trajectory once, in trajectory-id order, and hands it to {@code consumer} together
+         * with the metadata the first header established. The checks are the ones {@link #load(Path)}
+         * has always applied: game, tokenizer block, player count, and the reserved-test-seed rules.
+         */
+        Meta forEach(BiConsumer<Meta, Entry> consumer) {
+            Set<Long> testSeedsSeen = new LinkedHashSet<>();
+            String tokenizerKey = null;
+            JsonObject tokenizer = null;
+            TokenizeOptions options = null;
+            int nPlayers = -1;
+            Meta meta = null;
+
+            for (SplitEntry splitEntry : splitEntries) {
+                String trajectoryId = splitEntry.trajectoryId();
+                TrajectoryJsonlReader.Trajectory trajectory = TrajectoryJsonlReader.read(splitEntry.file());
+                TrajectoryJsonlReader.Header header = trajectory.header();
+                if (!game.equals(header.game()))
+                    throw new IllegalArgumentException("Trajectory '" + trajectoryId + "' is for game '"
+                            + header.game() + "', but splits.json is for '" + game + "'");
+
+                String headerTokenizerKey = PipelineJson.COMPACT.toJson(header.tokenizer());
+                if (tokenizerKey == null) {
+                    tokenizerKey = headerTokenizerKey;
+                    tokenizer = header.tokenizer();
+                    options = TokenizeOptionsJson.fromJson(header.tokenizer().getAsJsonObject("options"));
+                    nPlayers = header.nPlayers();
+                    meta = new Meta(game, nPlayers, tokenizer, options);
+                } else if (!tokenizerKey.equals(headerTokenizerKey)) {
+                    throw new IllegalArgumentException("Trajectory '" + trajectoryId
+                            + "' uses different tokenizer options from the first trajectory");
+                }
+
+                if (header.nPlayers() != nPlayers)
+                    throw new IllegalArgumentException("Trajectory '" + trajectoryId + "' has nPlayers "
+                            + header.nPlayers() + ", expected " + nPlayers);
+
+                if (reservedTestSeeds.contains(header.seed()) && splitEntry.split() != SplitAssigner.Split.TEST)
+                    throw new IllegalArgumentException("Trajectory '" + trajectoryId + "' uses reserved test seed "
+                            + header.seed() + " but its split is '"
+                            + splitEntry.split().name().toLowerCase(Locale.ROOT) + "'");
+                if (splitEntry.split() == SplitAssigner.Split.TEST) {
+                    if (!reservedTestSeeds.contains(header.seed()))
+                        throw new IllegalArgumentException("Trajectory '" + trajectoryId
+                                + "' has the test split but its seed " + header.seed()
+                                + " is not listed in reservedTestSeeds");
+                    testSeedsSeen.add(header.seed());
+                }
+
+                consumer.accept(meta, new Entry(trajectoryId, splitEntry.split(), trajectory));
+            }
+
+            for (Long reservedSeed : reservedTestSeeds)
+                if (!testSeedsSeen.contains(reservedSeed))
+                    throw new IllegalArgumentException("Reserved test seed " + reservedSeed
+                            + " has no trajectory with the test split");
+            if (meta == null)
+                throw new IllegalArgumentException("splits.json names no trajectories");
+            return meta;
+        }
     }
 
     String game() {

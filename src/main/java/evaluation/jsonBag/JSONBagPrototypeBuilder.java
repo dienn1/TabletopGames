@@ -2,7 +2,6 @@ package evaluation.jsonBag;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import players.jsonBagPlayers.Tokenizer;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -26,7 +25,6 @@ import java.util.TreeMap;
 public final class JSONBagPrototypeBuilder {
 
     private static final String MANIFEST_FORMAT = "jsonbag-prototypes/1";
-    private static final String WIN_GAME = "WIN_GAME";
 
     private JSONBagPrototypeBuilder() {
     }
@@ -34,7 +32,7 @@ public final class JSONBagPrototypeBuilder {
     public static void main(String[] args) {
         if (args.length < 1)
             throw new IllegalArgumentException("usage: JSONBagPrototypeBuilder <gameDir> "
-                    + "[--sampling full|interval|random] [--out <dir>] [--seed <text>]");
+                    + "[--sampling full|interval|random] [--out <dir>] [--seed <text>] [--bags <dir>]");
         TrajectorySampling.Options options = TrajectorySampling.Options.parse(args, 1);
         build(Path.of(args[0]), options);
     }
@@ -44,37 +42,41 @@ public final class JSONBagPrototypeBuilder {
     }
 
     public static void build(Path gameDir, TrajectorySampling.Options options) {
-        JSONBagTrajectoryCorpus corpus = JSONBagTrajectoryCorpus.load(gameDir);
+        JSONBagTrajectoryBags.ensure(gameDir, options);
+        JSONBagTrajectoryBags bags = JSONBagTrajectoryBags.read(JSONBagTrajectoryBags.dirFor(gameDir, options));
+        JSONBagTrajectoryBags.Manifest corpusManifest = bags.manifest();
         Path prototypesDir = prototypeTarget(gameDir, options);
         TrajectorySampling.Mode mode = options.mode();
 
         List<TreeMap<String, Integer>> prototypes = new ArrayList<>();
-        List<SeatManifest> seats = new ArrayList<>();
-        for (int seat = 0; seat < corpus.nPlayers(); seat++) {
-            TreeMap<String, Integer> prototype = new TreeMap<>();
-            List<String> sourceIds = new ArrayList<>();
-            for (JSONBagTrajectoryCorpus.Entry entry : corpus.entries()) {
-                if (entry.split() != SplitAssigner.Split.TRAIN)
-                    continue;
-                if (!WIN_GAME.equals(entry.trajectory().footer().results().get(seat)))
-                    continue;
-                sourceIds.add(entry.trajectoryId());
-                List<TrajectoryJsonlReader.State> states = entry.trajectory().states();
-                List<TrajectoryJsonlReader.State> contributing = TrajectorySampling.filter(
-                        states, corpus.nPlayers(), mode, entry.trajectoryId(), options.seedText());
-                Map<String, Integer> bag = Tokenizer.tokenizeTrajectory(
-                        contributing.stream().map(TrajectoryJsonlReader.State::state).toList(),
-                        corpus.options());
+        List<List<String>> sourceLists = new ArrayList<>();
+        for (int seat = 0; seat < corpusManifest.nPlayers(); seat++) {
+            prototypes.add(new TreeMap<>());
+            sourceLists.add(new ArrayList<>());
+        }
+        // One bag read per winning trajectory, merged into every seat that won it, so a bag is parsed
+        // once rather than once per seat.
+        for (JSONBagTrajectoryBags.Entry entry : corpusManifest.entries()) {
+            if (entry.split() != SplitAssigner.Split.TRAIN || entry.winners().isEmpty())
+                continue;
+            Map<String, Integer> bag = bags.fullBag(entry.trajectoryId());
+            for (int seat : entry.winners()) {
+                sourceLists.get(seat).add(entry.trajectoryId());
+                TreeMap<String, Integer> prototype = prototypes.get(seat);
                 for (Map.Entry<String, Integer> token : bag.entrySet())
                     prototype.merge(token.getKey(), token.getValue(), Integer::sum);
             }
+        }
+        List<SeatManifest> seats = new ArrayList<>();
+        for (int seat = 0; seat < corpusManifest.nPlayers(); seat++) {
+            TreeMap<String, Integer> prototype = prototypes.get(seat);
+            List<String> sourceIds = sourceLists.get(seat);
             if (sourceIds.isEmpty())
                 throw new IllegalArgumentException("seat " + seat + " has 0 winning training trajectories; "
                         + "a prototype cannot be built for it");
             if (prototype.isEmpty())
                 throw new IllegalArgumentException("seat " + seat + " has winning training trajectories but "
                         + "their token set is empty");
-            prototypes.add(prototype);
             seats.add(new SeatManifest(seat, prototype, sourceIds));
         }
 
@@ -83,11 +85,11 @@ public final class JSONBagPrototypeBuilder {
 
         JsonObject manifest = new JsonObject();
         manifest.addProperty("format", MANIFEST_FORMAT);
-        manifest.addProperty("game", corpus.game());
-        manifest.addProperty("nPlayers", corpus.nPlayers());
+        manifest.addProperty("game", corpusManifest.game());
+        manifest.addProperty("nPlayers", corpusManifest.nPlayers());
         manifest.addProperty("sampling", mode == null ? "legacy" : mode.name().toLowerCase(java.util.Locale.ROOT));
         manifest.addProperty("randomSeedSource", "sha256(trajectoryId)[0..16]");
-        manifest.add("tokenizer", corpus.tokenizer());
+        manifest.add("tokenizer", corpusManifest.tokenizer());
 
         JsonArray seatArray = new JsonArray();
         for (SeatManifest seat : seats) {

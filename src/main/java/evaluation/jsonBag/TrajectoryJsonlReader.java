@@ -3,10 +3,17 @@ package evaluation.jsonBag;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
+import com.google.gson.JsonSyntaxException;
 import players.jsonBagPlayers.TokenizeOptions;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -50,11 +57,7 @@ public final class TrajectoryJsonlReader {
     }
 
     public static Trajectory read(Path path) {
-        String fileName = path.getFileName().toString();
-        if (fileName.endsWith(".part"))
-            throw new IllegalArgumentException("Refusing to read a partial trajectory (.part): " + fileName);
-        if (!fileName.endsWith(".jsonl"))
-            throw new IllegalArgumentException("Trajectory filename must end with .jsonl: " + fileName);
+        String fileName = trajectoryFileName(path);
 
         List<JsonObject> records = PipelineJson.readJsonLines(path);
         if (records.isEmpty())
@@ -76,10 +79,7 @@ public final class TrajectoryJsonlReader {
         }
 
         Header header = parseHeader(records.get(0));
-        String expectedStem = fileName.substring(0, fileName.length() - ".jsonl".length());
-        if (!expectedStem.equals(header.trajectoryId()))
-            throw new IllegalArgumentException("Trajectory trajectoryId '" + header.trajectoryId()
-                    + "' does not match filename '" + fileName + "'");
+        requireStem(fileName, header);
 
         List<State> states = new ArrayList<>();
         for (int i = 1; i < records.size() - 1; i++)
@@ -99,6 +99,106 @@ public final class TrajectoryJsonlReader {
                     + " does not match nPlayers " + header.nPlayers());
 
         return new Trajectory(path, header, List.copyOf(states), footer);
+    }
+
+    /**
+     * Reads only the header record of a trajectory file, with the same filename and header validation
+     * as {@link #read(Path)}. Used by the bag reuse check, which must not parse the whole trajectory.
+     */
+    public static Header readHeader(Path path) {
+        String fileName = trajectoryFileName(path);
+        try (BufferedReader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            String line;
+            do {
+                line = reader.readLine();
+            } while (line != null && line.isBlank());
+            if (line == null)
+                throw new IllegalArgumentException("Trajectory has no records; missing footer: " + fileName);
+            JsonObject record = parseLine(line, path, "header line");
+            if (!HEADER.equals(recordType(record)))
+                throw new IllegalArgumentException("Trajectory first record must be the header: " + fileName);
+            Header header = parseHeader(record);
+            requireStem(fileName, header);
+            return header;
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not read header of " + path, e);
+        }
+    }
+
+    /**
+     * Reads only the footer record (the last non-blank line) of a trajectory file, with the same
+     * validation as {@link #read(Path)}. Used by the bag reuse check.
+     */
+    public static Footer readFooter(Path path) {
+        String fileName = trajectoryFileName(path);
+        String line = lastNonBlankLine(path);
+        if (line == null)
+            throw new IllegalArgumentException("Trajectory has no records; missing footer: " + fileName);
+        JsonObject record = parseLine(line, path, "footer line");
+        if (!FOOTER.equals(recordType(record)))
+            throw new IllegalArgumentException("Trajectory is missing its footer: " + fileName);
+        return parseFooter(record);
+    }
+
+    private static String trajectoryFileName(Path path) {
+        String fileName = path.getFileName().toString();
+        if (fileName.endsWith(".part"))
+            throw new IllegalArgumentException("Refusing to read a partial trajectory (.part): " + fileName);
+        if (!fileName.endsWith(".jsonl"))
+            throw new IllegalArgumentException("Trajectory filename must end with .jsonl: " + fileName);
+        return fileName;
+    }
+
+    private static void requireStem(String fileName, Header header) {
+        String expectedStem = fileName.substring(0, fileName.length() - ".jsonl".length());
+        if (!expectedStem.equals(header.trajectoryId()))
+            throw new IllegalArgumentException("Trajectory trajectoryId '" + header.trajectoryId()
+                    + "' does not match filename '" + fileName + "'");
+    }
+
+    private static JsonObject parseLine(String line, Path path, String where) {
+        JsonElement parsed;
+        try {
+            parsed = JsonParser.parseString(line);
+        } catch (JsonSyntaxException e) {
+            throw new IllegalArgumentException("Invalid JSON in " + where + " of " + path, e);
+        }
+        if (!parsed.isJsonObject())
+            throw new IllegalArgumentException("Trajectory " + where + " must be a JSON object: " + path);
+        return parsed.getAsJsonObject();
+    }
+
+    /**
+     * Last non-blank line of a file, read backwards from the end so a multi-megabyte trajectory costs one
+     * small read. A line that does not fit in the growing window widens the window instead of being cut.
+     */
+    private static String lastNonBlankLine(Path path) {
+        try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "r")) {
+            long length = file.length();
+            if (length == 0)
+                return null;
+            long size = Math.min(length, 8192);
+            while (true) {
+                long start = length - size;
+                byte[] buffer = new byte[(int) size];
+                file.seek(start);
+                file.readFully(buffer);
+                String text = new String(buffer, StandardCharsets.UTF_8);
+                int end = text.length();
+                while (end > 0 && Character.isWhitespace(text.charAt(end - 1)))
+                    end--;
+                if (end > 0) {
+                    int newline = text.lastIndexOf('\n', end - 1);
+                    if (newline >= 0 || start == 0)
+                        return text.substring(newline + 1, end);
+                }
+                if (start == 0)
+                    return null;
+                size = Math.min(length, size * 2);
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not read footer of " + path, e);
+        }
     }
 
     private static void validateSequence(List<State> states) {

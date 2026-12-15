@@ -250,6 +250,20 @@ public class JSONBagPrototypeBuilderSamplingTest {
         assertTrue(Files.isRegularFile(gameDir.resolve("prototypes/random/prototype-manifest.json")));
     }
 
+    @Test
+    public void outRedirectKeepsBagsUnderTheBagsOption() throws IOException {
+        Path out = temporaryFolder.newFolder("out").toPath();
+        Path bags = temporaryFolder.newFolder("custom-bags").toPath();
+
+        JSONBagPrototypeBuilder.build(gameDir, new TrajectorySampling.Options(
+                TrajectorySampling.Mode.INTERVAL, out, null, null, bags));
+
+        assertTrue(Files.isRegularFile(bags.resolve("bags-manifest.json")));
+        assertTrue(Files.isRegularFile(out.resolve("full_prototype0.json")));
+        assertFalse("an out-redirected build must not write into the corpus",
+                Files.exists(gameDir.resolve("bags")));
+    }
+
     private String readManifest() {
         try {
             return Files.readString(gameDir.resolve("prototype-manifest.json"), StandardCharsets.UTF_8);

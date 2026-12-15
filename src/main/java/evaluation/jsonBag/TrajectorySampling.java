@@ -138,13 +138,19 @@ public final class TrajectorySampling {
      * Options shared by the prototype and feature-matrix builders. A {@code null} mode means the builder
      * keeps its historical layout and behaviour.
      */
-    public record Options(Mode mode, Path out, Path prototypes, String seedText) {
+    public record Options(Mode mode, Path out, Path prototypes, String seedText, Path bags) {
+
+        /** Options without an explicit bags directory; the bags live under {@code <gameDir>/bags[/<mode>]}. */
+        public Options(Mode mode, Path out, Path prototypes, String seedText) {
+            this(mode, out, prototypes, seedText, null);
+        }
 
         public static Options parse(String[] args, int from) {
             Mode mode = null;
             Path out = null;
             Path prototypes = null;
             String seedText = null;
+            Path bags = null;
             for (int i = from; i < args.length; i++) {
                 String arg = args[i];
                 if (!arg.startsWith("--"))
@@ -157,12 +163,13 @@ public final class TrajectorySampling {
                     case "--out" -> out = Path.of(value);
                     case "--prototypes" -> prototypes = Path.of(value);
                     case "--seed" -> seedText = value;
+                    case "--bags" -> bags = Path.of(value);
                     default -> throw new IllegalArgumentException("Unknown option '" + arg + "'");
                 }
             }
             if (mode == null && (out != null || prototypes != null || seedText != null))
                 throw new IllegalArgumentException("--out, --prototypes and --seed require --sampling");
-            return new Options(mode, out, prototypes, seedText);
+            return new Options(mode, out, prototypes, seedText, bags);
         }
     }
 }
