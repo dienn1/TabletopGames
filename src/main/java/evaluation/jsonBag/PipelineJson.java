@@ -12,6 +12,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
@@ -101,7 +102,7 @@ public final class PipelineJson {
     }
 
     /**
-     * Reads a UTF-8 JSONL file, one object per non-blank line. A file whose name ends in {@code .gz}
+     * Reads a UTF-8 JSONL file, one object per non-blank line. A gzip trajectory ({@code .jsonl.gz})
      * is read through {@link GZIPInputStream}; plain files are read unchanged. Both paths decode with
      * a strict UTF-8 decoder (malformed bytes raise an error, never U+FFFD substitutions).
      */
@@ -123,13 +124,55 @@ public final class PipelineJson {
     }
 
     /**
+     * True when the path names a gzip-compressed trajectory ({@code .jsonl.gz}); this is the single
+     * gzip-suffix predicate shared by the opener, the reader and the trailer check.
+     */
+    static boolean isGzip(Path path) {
+        return path.getFileName().toString().endsWith(".jsonl.gz");
+    }
+
+    /**
+     * The identity recorded in the 8-byte trailer of a single-member gzip file: CRC-32 of the
+     * uncompressed payload and its ISIZE (uncompressed size modulo 2^32), both unsigned 32-bit values.
+     */
+    record GzipTrailer(long crc32, long isize) {
+    }
+
+    /**
+     * Reads the gzip trailer ({@code crc32} and {@code isize}) from the last 8 bytes of a single-member
+     * gzip file without inflating it. {@code GzipTrailer} is an integrity check (accidental change or
+     * corruption), not an adversarial MAC. Files shorter than a gzip header plus trailer are rejected;
+     * whether the bytes are a valid gzip member is checked by the full read path.
+     */
+    static GzipTrailer readGzipTrailer(Path path) {
+        try (RandomAccessFile file = new RandomAccessFile(path.toFile(), "r")) {
+            long length = file.length();
+            if (length < 18)
+                throw new IllegalArgumentException("Gzip file too short for a header and trailer: " + path);
+            byte[] trailer = new byte[8];
+            file.seek(length - 8);
+            file.readFully(trailer);
+            return new GzipTrailer(readUnsignedIntLE(trailer, 0), readUnsignedIntLE(trailer, 4));
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not read gzip trailer of " + path, e);
+        }
+    }
+
+    private static long readUnsignedIntLE(byte[] buffer, int offset) {
+        return (buffer[offset] & 0xFFL)
+                | ((buffer[offset + 1] & 0xFFL) << 8)
+                | ((buffer[offset + 2] & 0xFFL) << 16)
+                | ((buffer[offset + 3] & 0xFFL) << 24);
+    }
+
+    /**
      * Opens a buffered UTF-8 line reader for a JSONL file, gzip-inflating it when the name ends in
-     * {@code .gz}. Both plain and gzip paths decode strictly (malformed bytes raise an IOException such as
-     * {@link java.nio.charset.MalformedInputException}, never U+FFFD substitutions). If the gzip header is
-     * invalid the already-opened file stream is closed before the error is rethrown.
+     * {@code .jsonl.gz}. Both plain and gzip paths decode strictly (malformed bytes raise an IOException
+     * such as {@link java.nio.charset.MalformedInputException}, never U+FFFD substitutions). If the gzip
+     * header is invalid the already-opened file stream is closed before the error is rethrown.
      */
     static BufferedReader openJsonLinesReader(Path path) throws IOException {
-        if (path.getFileName().toString().endsWith(".gz")) {
+        if (isGzip(path)) {
             BufferedInputStream raw = new BufferedInputStream(Files.newInputStream(path));
             GZIPInputStream gzip;
             try {

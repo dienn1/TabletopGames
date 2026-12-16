@@ -144,7 +144,7 @@ public final class TrajectoryJsonlReader {
     }
 
     private static boolean gzipFile(Path path) {
-        return path.getFileName().toString().endsWith(".jsonl.gz");
+        return PipelineJson.isGzip(path);
     }
 
     private static BufferedReader openReader(Path path) throws IOException {

@@ -36,9 +36,12 @@ final class JSONBagTrajectoryBags {
     /**
      * One trajectory of the manifest. {@code baggable} is true for the trajectories a builder consumes:
      * train trajectories with at least one winning seat (prototype sources) and validation trajectories with
-     * exactly one winner (feature-matrix rows).
+     * exactly one winner (feature-matrix rows). {@code gzipIdentity} is the recorded identity of a
+     * gzip-compressed trajectory (its trailer plus the sha256 of the compressed file), {@code null} for
+     * plain trajectories and for manifests written before the field existed.
      */
-    record Entry(String trajectoryId, SplitAssigner.Split split, List<Integer> winners, int stateCount) {
+    record Entry(String trajectoryId, SplitAssigner.Split split, List<Integer> winners, int stateCount,
+                 GzipIdentity gzipIdentity) {
 
         boolean baggable() {
             return baggable(split, winners);
@@ -48,6 +51,21 @@ final class JSONBagTrajectoryBags {
             if (split == SplitAssigner.Split.TRAIN)
                 return !winners.isEmpty();
             return split == SplitAssigner.Split.VALIDATION && winners.size() == 1;
+        }
+    }
+
+    /**
+     * Identity of a gzip trajectory recorded when the bags were built: the 8-byte trailer ({@code crc32},
+     * {@code isize}) plus the lowercase hex sha256 of the compressed file bytes. Reuse compares both
+     * without inflating the file; the sha256 covers the compressed stream itself, so a truncated or
+     * corrupt gzip body with an unchanged trailer cannot pass.
+     */
+    record GzipIdentity(PipelineJson.GzipTrailer trailer, String sha256) {
+        static final java.util.regex.Pattern SHA256 = java.util.regex.Pattern.compile("[0-9a-f]{64}");
+
+        GzipIdentity {
+            if (trailer == null || sha256 == null || !SHA256.matcher(sha256).matches())
+                throw new IllegalArgumentException("Gzip identity needs a trailer and 64 lowercase hex sha256");
         }
     }
 
@@ -135,9 +153,13 @@ final class JSONBagTrajectoryBags {
 
     /**
      * Checks the manifest against the corpus without parsing state records: every trajectory's header line
-     * (game, tokenizer, player count, reserved-seed rules) and footer line (state count, winners) must agree
-     * with the manifest entry, and the split assignment must be the same list. The full state-sequence
-     * validation still runs whenever the bags are built.
+     * (game, tokenizer, player count, reserved-seed rules) must agree with the manifest entry, and the split
+     * assignment must be the same list. A gzip trajectory whose manifest entry carries the recorded identity
+     * is validated by reading its 8-byte trailer and the sha256 of the compressed file (no inflate; the
+     * sha256 covers the compressed bytes, so corruption or truncation is rejected); a gzip trajectory
+     * without a recorded identity falls back to the footer line, and plain trajectories always use the
+     * footer line (state count, winners). The full state-sequence validation still runs whenever the bags
+     * are built.
      */
     private static boolean matchesCorpus(Path gameDir, Manifest manifest, TrajectorySampling.Options options) {
         if (!samplingName(options.mode()).equals(manifest.sampling()))
@@ -174,7 +196,26 @@ final class JSONBagTrajectoryBags {
                     return false;
                 testSeedsSeen.add(header.seed());
             }
-            TrajectoryJsonlReader.Footer footer = TrajectoryJsonlReader.readFooter(split.file());
+            Path file = split.file();
+            GzipIdentity storedIdentity = entry.gzipIdentity();
+            if (PipelineJson.isGzip(file)) {
+                if (storedIdentity != null) {
+                    if (!storedIdentity.trailer().equals(PipelineJson.readGzipTrailer(file)))
+                        return false;
+                    if (!storedIdentity.sha256().equals(PipelineJson.sha256(file)))
+                        return false;
+                    // The trailer and compressed-file sha256 match the values recorded when the bags were
+                    // built, so the file is byte-identical to the one the manifest entry came from.
+                    continue;
+                }
+                // A gzip trajectory whose manifest predates the identity fields (for example a corpus
+                // compressed after its bags were built) falls through to the footer check.
+            } else if (storedIdentity != null) {
+                // The manifest recorded a gzip trajectory but the corpus entry is plain: rebuild so the
+                // manifest describes the current encoding.
+                return false;
+            }
+            TrajectoryJsonlReader.Footer footer = TrajectoryJsonlReader.readFooter(file);
             if (footer.results().size() != manifest.nPlayers())
                 return false;
             if (footer.scores().size() != manifest.nPlayers())
@@ -242,7 +283,7 @@ final class JSONBagTrajectoryBags {
             for (JsonElement winner : requireArray(object, "winners"))
                 winners.add(requireInt(winner, "winners", path));
             entries.add(new Entry(trajectoryId, split, List.copyOf(winners),
-                    requireInt(object, "stateCount")));
+                    requireInt(object, "stateCount"), readGzipIdentity(object, trajectoryId, path)));
         }
         return new Manifest(game, nPlayers, tokenizer, sampling, seed, List.copyOf(entries));
     }
@@ -315,6 +356,45 @@ final class JSONBagTrajectoryBags {
         return counts;
     }
 
+    private static GzipIdentity readGzipIdentity(JsonObject object, String trajectoryId, Path path) {
+        JsonElement crc = object.get("gzipCrc32");
+        JsonElement isize = object.get("gzipIsize");
+        JsonElement sha = object.get("gzipSha256");
+        boolean hasCrc = crc != null && !crc.isJsonNull();
+        boolean hasIsize = isize != null && !isize.isJsonNull();
+        boolean hasSha = sha != null && !sha.isJsonNull();
+        if (!hasCrc && !hasIsize && !hasSha)
+            return null;
+        if (!hasCrc || !hasIsize || !hasSha)
+            throw new IllegalArgumentException("Bags manifest entry for trajectory '" + trajectoryId + "' in " + path
+                    + " must carry gzipCrc32, gzipIsize and gzipSha256 together");
+        if (!sha.isJsonPrimitive() || !sha.getAsJsonPrimitive().isString()
+                || !GzipIdentity.SHA256.matcher(sha.getAsString()).matches())
+            throw new IllegalArgumentException("Bags manifest field 'gzipSha256' for trajectory '"
+                    + trajectoryId + "' in " + path + " must be 64 lowercase hex characters");
+        return new GzipIdentity(
+                new PipelineJson.GzipTrailer(
+                        requireUnsignedInt(crc, "gzipCrc32", trajectoryId, path),
+                        requireUnsignedInt(isize, "gzipIsize", trajectoryId, path)),
+                sha.getAsString());
+    }
+
+    private static long requireUnsignedInt(JsonElement element, String field, String trajectoryId, Path path) {
+        if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber())
+            throw new IllegalArgumentException("Bags manifest field '" + field + "' for trajectory '"
+                    + trajectoryId + "' in " + path + " must be an unsigned 32-bit integer");
+        try {
+            long value = new BigDecimal(element.getAsString()).longValueExact();
+            if (value < 0 || value > 0xFFFFFFFFL)
+                throw new ArithmeticException("out of range");
+            return value;
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new IllegalArgumentException("Bags manifest field '" + field + "' for trajectory '"
+                    + trajectoryId + "' in " + path + " must be an unsigned 32-bit integer, got "
+                    + element.getAsString(), e);
+        }
+    }
+
     private static SplitAssigner.Split parseSplitName(String splitName, String trajectoryId) {
         switch (splitName) {
             case "train":
@@ -370,6 +450,11 @@ final class JSONBagTrajectoryBags {
             object.addProperty("split", splitName(entry.split()));
             object.add("winners", intArray(entry.winners()));
             object.addProperty("stateCount", entry.stateCount());
+            if (entry.gzipIdentity() != null) {
+                object.addProperty("gzipCrc32", entry.gzipIdentity().trailer().crc32());
+                object.addProperty("gzipIsize", entry.gzipIdentity().trailer().isize());
+                object.addProperty("gzipSha256", entry.gzipIdentity().sha256());
+            }
             trajectories.add(object);
         }
         json.add("trajectories", trajectories);

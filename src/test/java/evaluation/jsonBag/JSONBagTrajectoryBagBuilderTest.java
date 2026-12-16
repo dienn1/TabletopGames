@@ -3,6 +3,7 @@ package evaluation.jsonBag;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -11,6 +12,7 @@ import players.jsonBagPlayers.TokenizeOptions;
 import players.jsonBagPlayers.Tokenizer;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,7 +21,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.zip.GZIPOutputStream;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -440,5 +444,164 @@ public class JSONBagTrajectoryBagBuilderTest {
         } catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage(), expected.getMessage().contains("--sampling"));
         }
+    }
+
+    private void gzipTrajectory(String id) throws IOException {
+        Path plain = gameDir.resolve("trajectories").resolve(id + ".jsonl");
+        Path gzip = gameDir.resolve("trajectories").resolve(id + ".jsonl.gz");
+        try (OutputStream out = new GZIPOutputStream(Files.newOutputStream(gzip))) {
+            out.write(Files.readAllBytes(plain));
+        }
+        Files.delete(plain);
+    }
+
+    private static void writeGzipRecords(Path path, List<JsonObject> records) throws IOException {
+        StringBuilder content = new StringBuilder();
+        for (JsonObject record : records)
+            content.append(PipelineJson.COMPACT.toJson(record)).append('\n');
+        try (OutputStream out = new GZIPOutputStream(Files.newOutputStream(path))) {
+            out.write(content.toString().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static void writePlainRecords(Path path, List<JsonObject> records) throws IOException {
+        StringBuilder content = new StringBuilder();
+        for (JsonObject record : records)
+            content.append(PipelineJson.COMPACT.toJson(record)).append('\n');
+        Files.writeString(path, content.toString(), StandardCharsets.UTF_8);
+    }
+
+    private void gzipWholeCorpus() throws IOException {
+        gzipTrajectory("c-Connect4-s1-g0001");
+        gzipTrajectory("c-Connect4-s2-g0001");
+        gzipTrajectory(RESERVED_TEST_ID);
+    }
+
+    @Test
+    public void recordsGzipTrailersAndDetectsCorruptedGzipPayloads() throws IOException {
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "train", List.of("LOSE_GAME", "WIN_GAME"), 5);
+        writeSplits();
+        gzipWholeCorpus();
+
+        assertTrue(JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+
+        JsonObject manifest = readJson(gameDir.resolve("bags/bags-manifest.json"));
+        for (String id : List.of("c-Connect4-s1-g0001", "c-Connect4-s2-g0001", RESERVED_TEST_ID)) {
+            Path file = gameDir.resolve("trajectories").resolve(id + ".jsonl.gz");
+            PipelineJson.GzipTrailer trailer = PipelineJson.readGzipTrailer(file);
+            JsonObject manifestEntry = entry(manifest, id);
+            assertEquals(trailer.crc32(), manifestEntry.get("gzipCrc32").getAsLong());
+            assertEquals(trailer.isize(), manifestEntry.get("gzipIsize").getAsLong());
+            assertEquals(PipelineJson.sha256(file), manifestEntry.get("gzipSha256").getAsString());
+        }
+        assertFalse("a second ensure reuses the bags via the recorded trailer",
+                JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+
+        // Mutate a middle state; header, footer, stateCount and winners stay identical, so only the
+        // trailer CRC changes.
+        Path trajectory = gameDir.resolve("trajectories/c-Connect4-s1-g0001.jsonl.gz");
+        List<JsonObject> records = PipelineJson.readJsonLines(trajectory);
+        records.get(2).getAsJsonObject().getAsJsonObject("state").addProperty("mutated", 1);
+        writeGzipRecords(trajectory, records);
+
+        assertTrue("a changed gzip payload triggers a rebuild", JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+        PipelineJson.GzipTrailer after = PipelineJson.readGzipTrailer(trajectory);
+        JsonObject updated = readJson(gameDir.resolve("bags/bags-manifest.json"));
+        assertEquals(after.crc32(), entry(updated, "c-Connect4-s1-g0001").get("gzipCrc32").getAsLong());
+    }
+
+    @Test
+    public void corruptGzipBodyWithMatchingTrailerFailsLoudly() throws IOException {
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "train", List.of("LOSE_GAME", "WIN_GAME"), 5);
+        writeSplits();
+        gzipWholeCorpus();
+        assertTrue(JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+
+        Path trajectory = gameDir.resolve("trajectories/c-Connect4-s1-g0001.jsonl.gz");
+        byte[] bytes = Files.readAllBytes(trajectory);
+        byte[] trailerBefore = java.util.Arrays.copyOfRange(bytes, bytes.length - 8, bytes.length);
+        // Flip a byte inside the deflate body; the gzip header and the 8-byte trailer stay intact.
+        bytes[12] ^= 0x55;
+        Files.write(trajectory, bytes);
+
+        try {
+            JSONBagTrajectoryBags.ensure(gameDir, legacy());
+            fail("a corrupt gzip body with an unchanged trailer must not reuse the bags silently");
+        } catch (IllegalStateException | IllegalArgumentException expected) {
+            // The compressed-file sha256 rejects the file and the rebuild fails on the corrupt stream.
+        }
+        byte[] trailerAfter = java.util.Arrays.copyOfRange(
+                Files.readAllBytes(trajectory), bytes.length - 8, bytes.length);
+        assertArrayEquals(trailerBefore, trailerAfter);
+    }
+
+    @Test
+    public void gzipCorpusWithPlainEraManifestIsReusedViaTheFooterScan() throws IOException {
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "train", List.of("LOSE_GAME", "WIN_GAME"), 5);
+        writeSplits();
+        assertTrue(JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+        JsonObject plainManifest = readJson(gameDir.resolve("bags/bags-manifest.json"));
+        assertFalse("a plain trajectory must not carry a gzip trailer",
+                entry(plainManifest, "c-Connect4-s1-g0001").has("gzipCrc32"));
+
+        gzipWholeCorpus();
+
+        assertFalse("converted trajectories without stored trailers reuse the bags via the footer scan",
+                JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+
+        Path gzipTrajectory = gameDir.resolve("trajectories/c-Connect4-s1-g0001.jsonl.gz");
+        List<JsonObject> records = PipelineJson.readJsonLines(gzipTrajectory);
+        JsonArray results = records.get(records.size() - 1).getAsJsonObject().getAsJsonArray("results");
+        results.set(0, new JsonPrimitive("LOSE_GAME"));
+        results.set(1, new JsonPrimitive("WIN_GAME"));
+        writeGzipRecords(gzipTrajectory, records);
+
+        assertTrue("a changed footer in a gzip trajectory triggers a rebuild via the fallback scan",
+                JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+        JsonObject rebuilt = readJson(gameDir.resolve("bags/bags-manifest.json"));
+        assertTrue("the rebuilt manifest records the gzip trailer",
+                entry(rebuilt, "c-Connect4-s1-g0001").has("gzipCrc32"));
+    }
+
+    @Test
+    public void rebuildsWhenAGzipManifestEntryMeetsAPlainTrajectory() throws IOException {
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "train", List.of("LOSE_GAME", "WIN_GAME"), 5);
+        writeSplits();
+        gzipWholeCorpus();
+        assertTrue(JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+
+        Path gzip = gameDir.resolve("trajectories/c-Connect4-s1-g0001.jsonl.gz");
+        Path plain = gameDir.resolve("trajectories/c-Connect4-s1-g0001.jsonl");
+        writePlainRecords(plain, PipelineJson.readJsonLines(gzip));
+        Files.delete(gzip);
+
+        assertTrue("a gzip-era manifest entry meeting a plain trajectory triggers a rebuild",
+                JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+        JsonObject manifest = readJson(gameDir.resolve("bags/bags-manifest.json"));
+        assertFalse("the rebuilt entry describes the plain trajectory",
+                entry(manifest, "c-Connect4-s1-g0001").has("gzipCrc32"));
+    }
+
+    @Test
+    public void rebuildsWhenAManifestEntryCarriesOnlyOneGzipTrailerField() throws IOException {
+        writeTrajectory("c-Connect4-s1-g0001", 1L, "train", List.of("WIN_GAME", "LOSE_GAME"), 5);
+        writeTrajectory("c-Connect4-s2-g0001", 2L, "train", List.of("LOSE_GAME", "WIN_GAME"), 5);
+        writeSplits();
+        gzipWholeCorpus();
+        assertTrue(JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+
+        Path manifestPath = gameDir.resolve("bags/bags-manifest.json");
+        JsonObject manifest = readJson(manifestPath);
+        entry(manifest, "c-Connect4-s1-g0001").remove("gzipIsize");
+        PipelineJson.writeAtomic(manifestPath, manifest);
+
+        assertTrue("a half-written trailer identity triggers a rebuild",
+                JSONBagTrajectoryBags.ensure(gameDir, legacy()));
+        JsonObject rebuilt = readJson(manifestPath);
+        assertTrue(entry(rebuilt, "c-Connect4-s1-g0001").has("gzipIsize"));
     }
 }

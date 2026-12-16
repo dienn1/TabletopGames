@@ -63,8 +63,13 @@ public final class JSONBagTrajectoryBagBuilder {
         JSONBagTrajectoryCorpus.Meta meta = opened.forEach((m, entry) -> {
             TrajectoryJsonlReader.Trajectory trajectory = entry.trajectory();
             List<Integer> winners = JSONBagTrajectoryBags.winners(trajectory.footer().results());
+            // Computed after the full read: a converter must not replace trajectories while a builder runs.
+            PipelineJson.GzipTrailer trailer = PipelineJson.isGzip(trajectory.path())
+                    ? PipelineJson.readGzipTrailer(trajectory.path()) : null;
+            JSONBagTrajectoryBags.GzipIdentity identity = trailer == null ? null
+                    : new JSONBagTrajectoryBags.GzipIdentity(trailer, PipelineJson.sha256(trajectory.path()));
             JSONBagTrajectoryBags.Entry record = new JSONBagTrajectoryBags.Entry(
-                    entry.trajectoryId(), entry.split(), winners, trajectory.states().size());
+                    entry.trajectoryId(), entry.split(), winners, trajectory.states().size(), identity);
             entries.add(record);
             if (!record.baggable())
                 return;

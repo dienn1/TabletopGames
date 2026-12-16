@@ -7,11 +7,14 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.zip.CRC32;
+import java.util.zip.GZIPOutputStream;
 
 import static org.junit.Assert.*;
 
@@ -118,5 +121,36 @@ public class PipelineJsonTest {
         assertEquals(ABC_NEWLINE_SHA256, PipelineJson.jarSha256(jar));
         assertNull(PipelineJson.jarSha256(temporaryFolder.getRoot().toPath()));
         assertNull(PipelineJson.jarSha256(temporaryFolder.getRoot().toPath().resolve("missing.jar")));
+    }
+
+    @Test
+    public void readsGzipTrailerCrcAndIsize() throws IOException {
+        byte[] payload = "hello gzip trailer\n".getBytes(StandardCharsets.UTF_8);
+        Path path = temporaryFolder.getRoot().toPath().resolve("sample.jsonl.gz");
+        try (OutputStream out = new GZIPOutputStream(Files.newOutputStream(path))) {
+            out.write(payload);
+        }
+        CRC32 crc = new CRC32();
+        crc.update(payload);
+
+        PipelineJson.GzipTrailer trailer = PipelineJson.readGzipTrailer(path);
+
+        assertEquals(crc.getValue(), trailer.crc32());
+        assertEquals((long) payload.length, trailer.isize());
+        assertTrue(PipelineJson.isGzip(path));
+        assertFalse(PipelineJson.isGzip(Path.of("x.jsonl")));
+        assertFalse(PipelineJson.isGzip(Path.of("x.jsonl.gz.part")));
+    }
+
+    @Test
+    public void gzipTrailerRejectsFilesShorterThanHeaderAndTrailer() throws IOException {
+        Path path = file("short.jsonl.gz", "short");
+
+        try {
+            PipelineJson.readGzipTrailer(path);
+            fail("a file shorter than header plus trailer must be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("too short"));
+        }
     }
 }

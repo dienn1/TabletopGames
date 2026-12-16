@@ -460,6 +460,7 @@ public class JSONBagPrototypeBuilderTest {
         JSONBagFeatureMatrixBuilder.build(gameDir);
         Map<String, byte[]> plain = snapshotOutputs();
         assertFalse("the plain build must write prototypes and features", plain.isEmpty());
+        JsonObject plainBagsManifest = readJson(gameDir.resolve("bags/bags-manifest.json"));
 
         Path trajectories = gameDir.resolve("trajectories");
         try (java.util.stream.Stream<Path> files = Files.list(trajectories)) {
@@ -487,6 +488,19 @@ public class JSONBagPrototypeBuilderTest {
         for (String key : plain.keySet())
             assertArrayEquals("output " + key + " must be identical for gzip trajectories",
                     plain.get(key), gzip.get(key));
+
+        JsonObject gzipBagsManifest = readJson(gameDir.resolve("bags/bags-manifest.json"));
+        JsonArray gzipEntries = gzipBagsManifest.getAsJsonArray("trajectories");
+        for (int i = 0; i < gzipEntries.size(); i++) {
+            JsonObject entry = gzipEntries.get(i).getAsJsonObject();
+            assertTrue("the gzip bags manifest records the trailer identity", entry.has("gzipCrc32"));
+            assertTrue("the gzip bags manifest records the compressed-file sha256", entry.has("gzipSha256"));
+            entry.remove("gzipCrc32");
+            entry.remove("gzipIsize");
+            entry.remove("gzipSha256");
+        }
+        assertEquals("apart from the gzip trailer identity the bags manifests match",
+                plainBagsManifest, gzipBagsManifest);
     }
 
     private Map<String, byte[]> snapshotOutputs() throws IOException {
@@ -497,8 +511,12 @@ public class JSONBagPrototypeBuilderTest {
                 result.put(name, Files.readAllBytes(root));
             } else if (Files.isDirectory(root)) {
                 try (java.util.stream.Stream<Path> paths = Files.walk(root)) {
-                    for (Path path : paths.filter(Files::isRegularFile).sorted().collect(java.util.stream.Collectors.toList()))
-                        result.put(gameDir.relativize(path).toString().replace('\\', '/'), Files.readAllBytes(path));
+                    for (Path path : paths.filter(Files::isRegularFile).sorted().collect(java.util.stream.Collectors.toList())) {
+                        String relative = gameDir.relativize(path).toString().replace('\\', '/');
+                        if (relative.equals("bags/bags-manifest.json"))
+                            continue;
+                        result.put(relative, Files.readAllBytes(path));
+                    }
                 }
             }
         }
